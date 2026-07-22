@@ -25,6 +25,7 @@ import type { AuthenticatedUser } from '../../core/auth/authenticated-user';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { RejectOrderDto } from './dto/reject-order.dto';
+import { CancelOrderDto } from './dto/cancel-order.dto';
 import { AcceptCookOrderDto } from './dto/accept-cook-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
@@ -224,8 +225,15 @@ export class OrderController {
   }
 
   @Post(':id/cancel')
-  @ApiOperation({ summary: 'Cancel order (user or cook)' })
-  async cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.orderService.cancel(id, user.id, user.role, user.cook?.id);
+  @ApiOperation({
+    summary: 'Cancel order (user or cook)',
+    description: 'Optional reason is stored as rejectionReason (e.g. payment timeout).',
+  })
+  async cancel(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: CancelOrderDto = {},
+  ) {
+    return this.orderService.cancel(id, user.id, user.role, user.cook?.id, body.reason);
   }
 }

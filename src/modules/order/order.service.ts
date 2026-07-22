@@ -942,7 +942,13 @@ export class OrderService {
     return updated;
   }
 
-  async cancel(orderId: string, userId: string, role: Role, cookId?: string) {
+  async cancel(
+    orderId: string,
+    userId: string,
+    role: Role,
+    cookId?: string,
+    reason?: string,
+  ) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) {
       throw new NotFoundException('Order not found');
@@ -984,7 +990,10 @@ export class OrderService {
 
     const updated = await this.prisma.order.update({
       where: { id: orderId },
-      data: { status: OrderStatus.CANCELLED },
+      data: {
+        status: OrderStatus.CANCELLED,
+        rejectionReason: reason?.trim() || null,
+      },
     });
 
     return updated;
