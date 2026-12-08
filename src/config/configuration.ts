@@ -49,6 +49,10 @@ export default () => ({
   geo: {
     geoapifyApiKey: process.env.GEOAPIFY_API_KEY,
     photonBaseUrl: process.env.PHOTON_BASE_URL ?? 'https://photon.komoot.io',
+    nominatimBaseUrl:
+      process.env.NOMINATIM_BASE_URL ?? 'https://nominatim.openstreetmap.org',
+    nominatimEnabled: process.env.NOMINATIM_ENABLED !== 'false',
+    userAgent: process.env.GEO_USER_AGENT ?? 'TapTamak/1.0 (address search)',
     timeoutMs: parseInt(process.env.GEO_TIMEOUT_MS ?? '4000', 10),
     centerLat: parseFloat(process.env.GEO_CENTER_LAT ?? '43.238949'),
     centerLng: parseFloat(process.env.GEO_CENTER_LNG ?? '76.889709'),

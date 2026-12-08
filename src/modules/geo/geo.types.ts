@@ -14,7 +14,7 @@ export interface GeoAddress {
   city?: string;
   /** true when the result points to a building (has a house number). */
   precise: boolean;
-  source: 'geoapify' | 'photon';
+  source: 'geoapify' | 'photon' | 'nominatim';
 }
 
 export interface GeoBBox {

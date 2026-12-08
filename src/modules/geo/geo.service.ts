@@ -2,6 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config';
 import { GeoapifyProvider } from './providers/geoapify.provider';
 import { PhotonProvider } from './providers/photon.provider';
+import { NominatimProvider } from './providers/nominatim.provider';
 import {
   GeoAddress,
   GeoBBox,
@@ -78,14 +79,23 @@ export function mergeResults(lists: GeoAddress[][], limit: number): GeoAddress[]
 export class GeoService {
   private readonly logger = new Logger(GeoService.name);
   private readonly cache = new Map<string, { at: number; value: unknown }>();
-  private readonly providers: GeoProvider[];
+  /** Queried in parallel for search. */
+  private readonly primary: GeoProvider[];
+  /** Rate-limited fallback, only when the primary ones found nothing. */
+  private readonly fallback: GeoProvider;
+  /** Order for reverse lookups (first non-empty wins). */
+  private readonly reverseOrder: GeoProvider[];
 
   constructor(
     private readonly config: ConfigService,
     geoapify: GeoapifyProvider,
     photon: PhotonProvider,
+    nominatim: NominatimProvider,
   ) {
-    this.providers = [geoapify, photon];
+    this.primary = [geoapify, photon];
+    this.fallback = nominatim;
+    // Nominatim before Photon: its reverse is building-level, Photon's often street-level.
+    this.reverseOrder = [geoapify, nominatim, photon];
   }
 
   get center(): { lat: number; lng: number } {
@@ -153,7 +163,7 @@ export class GeoService {
     if (cached !== undefined) return cached;
 
     let lastError: unknown;
-    for (const provider of this.providers.filter((p) => p.isEnabled())) {
+    for (const provider of this.reverseOrder.filter((p) => p.isEnabled())) {
       try {
         const r = await provider.reverse(params);
         if (r) {
@@ -171,7 +181,34 @@ export class GeoService {
   }
 
   private async searchAll(params: GeoSearchParams): Promise<GeoAddress[]> {
-    const enabled = this.providers.filter((p) => p.isEnabled());
+    let primaryFailed = false;
+    let merged: GeoAddress[] = [];
+    try {
+      merged = await this.searchProviders(
+        this.primary.filter((p) => p.isEnabled()),
+        params,
+      );
+    } catch (err) {
+      primaryFailed = true;
+      this.logger.warn(`primary geocoders failed: ${String(err)}`);
+    }
+    if (merged.length || !this.fallback.isEnabled()) {
+      if (primaryFailed) throw new ServiceUnavailableException('geocoder_unavailable');
+      return merged;
+    }
+    try {
+      return await this.searchProviders([this.fallback], params);
+    } catch (err) {
+      if (primaryFailed) throw err;
+      return [];
+    }
+  }
+
+  private async searchProviders(
+    enabled: GeoProvider[],
+    params: GeoSearchParams,
+  ): Promise<GeoAddress[]> {
+    if (!enabled.length) return [];
     const settled = await Promise.allSettled(enabled.map((p) => p.search(params)));
 
     const lists: GeoAddress[][] = [];

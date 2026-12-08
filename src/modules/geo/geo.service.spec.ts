@@ -42,3 +42,36 @@ describe('geo mergeResults', () => {
     expect(merged[0]).toBe(a);
   });
 });
+
+describe('GeoService provider order', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { GeoService } = require('./geo.service');
+  const config = { get: () => undefined };
+  const provider = (name: string, enabled: boolean, search: GeoAddress[], rev: GeoAddress | null) => ({
+    name,
+    isEnabled: () => enabled,
+    search: jest.fn().mockResolvedValue(search),
+    reverse: jest.fn().mockResolvedValue(rev),
+  });
+
+  it('uses Nominatim for search only when the primary providers found nothing', async () => {
+    const geoapify = provider('geoapify', false, [], null);
+    const photon = provider('photon', true, [], null);
+    const nominatim = provider('nominatim', true, [addr({ source: 'nominatim' })], null);
+    const svc = new GeoService(config, geoapify, photon, nominatim);
+    const res = await svc.search({ q: 'Абая 150' });
+    expect(res).toHaveLength(1);
+    expect(nominatim.search).toHaveBeenCalledTimes(1);
+    expect(geoapify.search).not.toHaveBeenCalled();
+  });
+
+  it('reverse tries Nominatim before Photon', async () => {
+    const geoapify = provider('geoapify', false, [], null);
+    const photon = provider('photon', true, [], addr({ source: 'photon' }));
+    const nominatim = provider('nominatim', true, [], addr({ source: 'nominatim' }));
+    const svc = new GeoService(config, geoapify, photon, nominatim);
+    const res = await svc.reverse({ lat: 43.2, lng: 76.9 });
+    expect(res.source).toBe('nominatim');
+    expect(photon.reverse).not.toHaveBeenCalled();
+  });
+});
