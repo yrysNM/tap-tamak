@@ -14,6 +14,7 @@ import { BasketModule } from './modules/basket/basket.module';
 import { StatsModule } from './modules/stats/stats.module';
 import { UsersModule } from './modules/users/users.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
+import { GeoModule } from './modules/geo/geo.module';
 import { StorageModule } from './core/storage/storage.module';
 import { JwtAuthGuard } from './core/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './core/auth/guards/roles.guard';
@@ -41,6 +42,7 @@ import { AppService } from './app.service';
     StatsModule,
     UsersModule,
     ModerationModule,
+    GeoModule,
   ],
   controllers: [AppController],
   providers: [

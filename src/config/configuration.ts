@@ -46,6 +46,22 @@ export default () => ({
       10,
     ),
   },
+  geo: {
+    geoapifyApiKey: process.env.GEOAPIFY_API_KEY,
+    photonBaseUrl: process.env.PHOTON_BASE_URL ?? 'https://photon.komoot.io',
+    timeoutMs: parseInt(process.env.GEO_TIMEOUT_MS ?? '4000', 10),
+    centerLat: parseFloat(process.env.GEO_CENTER_LAT ?? '43.238949'),
+    centerLng: parseFloat(process.env.GEO_CENTER_LNG ?? '76.889709'),
+    // minLng,minLat,maxLng,maxLat — Almaty city with suburbs by default
+    bbox: (() => {
+      const [minLng, minLat, maxLng, maxLat] = (
+        process.env.GEO_BBOX ?? '76.70,43.05,77.20,43.42'
+      )
+        .split(',')
+        .map(Number);
+      return { minLng, minLat, maxLng, maxLat };
+    })(),
+  },
   legal: {
     termsVersion: process.env.LEGAL_TERMS_VERSION ?? '2026-06-28',
     privacyVersion: process.env.LEGAL_PRIVACY_VERSION ?? '2026-06-28',
