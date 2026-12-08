@@ -10,6 +10,7 @@ import {
   GeoSearchParams,
   insideBBox,
 } from './geo.types';
+import { queryVariants, rankResults } from './geo.ranking';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 5000;
@@ -23,6 +24,9 @@ const ABBREVIATIONS: Array<[RegExp, string]> = [
   [/(^|[\s,])ул\.?(?=\s)/giu, '$1улица'],
   [/(^|[\s,])пр-?т\.?(?=\s)/giu, '$1проспект'],
   [/(^|[\s,])пр\.(?=\s)/giu, '$1проспект'],
+  [/(^|[\s,])даңғ\.(?=\s)/giu, '$1даңғылы'],
+  [/(^|[\s,])ave\.?(?=\s)/giu, '$1avenue'],
+  [/(^|[\s,])st\.(?=\s)/giu, '$1street'],
   [/(^|[\s,])д\.(?=\s*\d)/giu, '$1'],
   [/(^|[\s,])дом(?=\s*\d)/giu, '$1'],
 ];
@@ -139,14 +143,14 @@ export class GeoService {
     const cached = this.fromCache<GeoAddress[]>(key);
     if (cached) return cached;
 
-    let results = await this.searchAll(params);
+    let results = await this.searchVariants(params);
 
     // Building not in any database → fall back to street level so the user
     // can at least land near the place and fine-tune with the map pin.
     if (!results.length) {
       const streetOnly = stripHouseNumber(q);
       if (streetOnly && streetOnly !== q && streetOnly.length >= 2) {
-        results = (await this.searchAll({ ...params, q: streetOnly })).map(
+        results = (await this.searchVariants({ ...params, q: streetOnly })).map(
           (r) => ({ ...r, precise: false }),
         );
       }
@@ -180,14 +184,40 @@ export class GeoService {
     return null;
   }
 
+  /**
+   * Searches the query and, for bare "Name 123" input, its avenue/street
+   * variants, then ranks the union for Almaty (see geo.ranking.ts).
+   */
+  private async searchVariants(params: GeoSearchParams): Promise<GeoAddress[]> {
+    const [, ...extra] = queryVariants(params.q);
+    // The original query goes through the full chain (incl. the rate-limited
+    // Nominatim fallback); the extra variants only hit the primary providers.
+    const [original, ...others] = await Promise.allSettled([
+      this.searchAll(params),
+      ...extra.map((q) => this.searchPrimary({ ...params, q })),
+    ]);
+    const lists = [original!, ...others]
+      .filter((r): r is PromiseFulfilledResult<GeoAddress[]> => r.status === 'fulfilled')
+      .map((r) => r.value);
+    if (original!.status === 'rejected' && !lists.some((l) => l.length)) {
+      throw original!.reason;
+    }
+    const merged = mergeResults(lists, Number.MAX_SAFE_INTEGER);
+    return rankResults(merged, params.q).slice(0, params.limit);
+  }
+
+  private searchPrimary(params: GeoSearchParams): Promise<GeoAddress[]> {
+    return this.searchProviders(
+      this.primary.filter((p) => p.isEnabled()),
+      params,
+    );
+  }
+
   private async searchAll(params: GeoSearchParams): Promise<GeoAddress[]> {
     let primaryFailed = false;
     let merged: GeoAddress[] = [];
     try {
-      merged = await this.searchProviders(
-        this.primary.filter((p) => p.isEnabled()),
-        params,
-      );
+      merged = await this.searchPrimary(params);
     } catch (err) {
       primaryFailed = true;
       this.logger.warn(`primary geocoders failed: ${String(err)}`);
