@@ -24,6 +24,47 @@ const ALMATY_RE = /(алматы|almaty|алма-ата)/iu;
 
 const HOUSE_RE = /(?:^|[\s,])(\d+[\p{L}]?(?:[/-]\d+[\p{L}]?)?)\s*$/u;
 
+/** Kazakh letters folded to their closest Russian ones for name matching. */
+const KK_FOLD: Record<string, string> = {
+  ә: 'а', і: 'и', ү: 'у', ұ: 'у', қ: 'к', ғ: 'г', ң: 'н', ө: 'о', һ: 'х', ё: 'е',
+};
+export function foldName(s: string): string {
+  return s.toLowerCase().replace(/[әіүұқғңөһё]/g, (c) => KK_FOLD[c] ?? c);
+}
+
+/**
+ * Almaty streets whose Russian name differs from the one in OSM
+ * (Kazakh spelling or renamed). Key: folded Russian stem, value: OSM name.
+ */
+const STREET_ALIASES: Record<string, string> = {
+  сатпаев: 'Сәтбаев',
+  байтурсынов: 'Байтұрсынұлы',
+  фурманов: 'Назарбаев',
+  ленин: 'Достық',
+  коммунистическ: 'Абылай хан',
+};
+
+/** "Сатпаева" → "сатпаев", "Толе би" → "толе би" (folded, without genitive ending). */
+export function nameStem(name: string): string {
+  return foldName(name)
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => (w.length > 4 ? w.replace(/(ова|ева|ина|ына|ого|ая|ий)$/u, (e) => e.slice(0, -1)).replace(/[ая]$/u, '') : w))
+    .join(' ');
+}
+
+function aliasFor(name: string): string | undefined {
+  const stem = nameStem(name);
+  const key = Object.keys(STREET_ALIASES).find((k) => stem.startsWith(k));
+  return key ? STREET_ALIASES[key] : undefined;
+}
+
+/** "самал-2" → { base: "самал", num: "2" } */
+function microParts(name: string): { base: string; num: string } | undefined {
+  const m = foldName(name).match(/^([\p{L}]+)[\s-]*(\d+)$/u);
+  return m ? { base: m[1]!, num: m[2]! } : undefined;
+}
+
 export interface QueryParts {
   /** The street / place name without type words and house number, lower-case. */
   name: string;
@@ -53,11 +94,44 @@ export function parseQuery(q: string): QueryParts {
  */
 export function queryVariants(q: string): string[] {
   const { name, houseNumber, hasStreetType } = parseQuery(q);
-  if (hasStreetType || !houseNumber || name.length < 2 || /\d/.test(name.slice(-1))) {
-    return [q];
+  if (!houseNumber || name.length < 2) return [q];
+
+  // "микрорайон Самал-2 33" → also "Самал 2 33" (how OSM names Almaty microdistricts).
+  const micro = microParts(name);
+  if (micro) {
+    const base = name.replace(/[\s-]*\d+$/u, '');
+    const pretty = base.charAt(0).toUpperCase() + base.slice(1);
+    return [q, `${pretty} ${micro.num} ${houseNumber}`];
   }
+  if (/\d/.test(name.slice(-1))) return [q];
+
+  const alias = aliasFor(name);
+  if (hasStreetType) return alias ? [q, `${alias} ${houseNumber}`] : [q];
+
   const base = q.slice(0, q.length - (q.match(HOUSE_RE)?.[0].length ?? 0)).trim();
-  return [q, `проспект ${base} ${houseNumber}`, `улица ${base} ${houseNumber}`];
+  return [
+    q,
+    alias ? `${alias} ${houseNumber}` : `проспект ${base} ${houseNumber}`,
+    `улица ${base} ${houseNumber}`,
+  ];
+}
+
+/** Does the result's street carry the name the user typed (or its OSM alias)? */
+export function nameMatches(a: GeoAddress, parts: QueryParts): boolean | undefined {
+  if (!parts.name) return undefined;
+  const text = foldName(`${a.street ?? ''} ${a.displayName}`);
+  const micro = microParts(parts.name);
+  if (micro) {
+    const re = new RegExp(`${micro.base}[\\s-]*${micro.num}(?!\\d)|${micro.num}-?й?\\s*микрорайон\\s*${micro.base}|${micro.base}\\s*${micro.num}-?й?\\s*микрорайон`, 'u');
+    return re.test(text);
+  }
+  const stems = [nameStem(parts.name)];
+  const alias = aliasFor(parts.name);
+  if (alias) stems.push(nameStem(alias));
+  return stems.some((s) => {
+    const word = s.split(' ').find((w) => w.length >= 3) ?? s;
+    return word.length >= 2 && text.includes(word);
+  });
 }
 
 export function isAlmaty(a: GeoAddress): boolean {
@@ -82,8 +156,9 @@ export function scoreResult(a: GeoAddress, parts: QueryParts): number {
   }
 
   const street = (a.street ?? a.displayName).toLowerCase();
-  const stem = parts.name.split(' ').filter((w) => w.length >= 3)[0];
-  if (stem && street.includes(stem.slice(0, Math.max(3, stem.length - 2)))) s += 20;
+  const match = nameMatches(a, parts);
+  if (match === true) s += 40;
+  else if (match === false) s -= 150; // another street entirely
 
   if (!parts.hasStreetType) {
     // Bare names like "Абая", "Достык" in Almaty almost always mean the avenue.
@@ -101,7 +176,9 @@ export function scoreResult(a: GeoAddress, parts: QueryParts): number {
 export function rankResults(list: GeoAddress[], q: string): GeoAddress[] {
   const parts = parseQuery(q);
   const scored = list.map((a, i) => ({ a, i, s: scoreResult(a, parts) }));
-  const hasCity = scored.some((x) => isAlmaty(x.a) && !isOutskirts(x.a));
+  const hasCity = scored.some(
+    (x) => isAlmaty(x.a) && !isOutskirts(x.a) && nameMatches(x.a, parts) !== false,
+  );
   return scored
     .filter((x) => !hasCity || isAlmaty(x.a))
     .sort((x, y) => y.s - x.s || x.i - y.i)
