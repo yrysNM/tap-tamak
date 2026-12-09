@@ -224,6 +224,37 @@ export class OrderController {
     return this.orderService.updateStatus(id, user.cook.id, body.status);
   }
 
+  @Roles(Role.USER)
+  @Post(':id/payment-receipt')
+  @ApiOperation({
+    summary: 'Attach a payment receipt to an order awaiting payment',
+    description:
+      'Customer uploads a screenshot or PDF of the Kaspi transfer. CRM reviews it and confirms payment. Re-uploading replaces the previous receipt.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['receipt'],
+      properties: {
+        receipt: { type: 'string', format: 'binary', description: 'JPEG, PNG, WebP, or PDF, max 8MB' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('receipt', {
+      storage: memoryStorage(),
+      limits: { fileSize: 8 * 1024 * 1024 },
+    }),
+  )
+  async uploadPaymentReceipt(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() receipt: Express.Multer.File,
+  ) {
+    return this.orderService.uploadPaymentReceipt(id, user.id, receipt);
+  }
+
   @Post(':id/cancel')
   @ApiOperation({
     summary: 'Cancel order (user or cook)',

@@ -247,6 +247,10 @@ model Order {
   contactPhone   String         @default("")
   /// Relative path under uploads/ from multipart checkout photo
   checkoutPhotoPath String?
+  /// Relative path under uploads/ of the customer's payment receipt (image or PDF)
+  paymentReceiptPath       String?
+  /// When the customer last uploaded the payment receipt
+  paymentReceiptUploadedAt DateTime?
   /// Set when cook rejects or CRM/admin cancels with a message
   rejectionReason String?
   /// Max dish cookingTime (minutes) snapshot when cook accepts

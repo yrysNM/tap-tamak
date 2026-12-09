@@ -90,6 +90,14 @@ function cookingLifecycleTimestamps(
 const CHECKOUT_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_CHECKOUT_PHOTO_BYTES = 8 * 1024 * 1024;
 
+const RECEIPT_MIME_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf',
+};
+const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
+
 const adminOrderInclude = Prisma.validator<Prisma.OrderInclude>()({
   items: { include: { dish: true } },
   user: true,
@@ -942,6 +950,52 @@ export class OrderService {
     return updated;
   }
 
+  async uploadPaymentReceipt(
+    orderId: string,
+    userId: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Receipt file is required (multipart field name: receipt)');
+    }
+    const ext = RECEIPT_MIME_EXT[file.mimetype];
+    if (!ext) {
+      throw new BadRequestException(`Receipt must be JPEG, PNG, WebP, or PDF (got ${file.mimetype})`);
+    }
+    if (file.size > MAX_RECEIPT_BYTES) {
+      throw new BadRequestException('Receipt must be at most 8MB');
+    }
+
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.userId !== userId) {
+      throw new ForbiddenException();
+    }
+    if (order.status !== OrderStatus.AWAITING_PAYMENT || order.paymentStatus === PaymentStatus.COMPLETED) {
+      throw new BadRequestException('Receipt can only be attached while the order is awaiting payment');
+    }
+
+    const paymentReceiptPath = await this.storage.saveOrderPaymentReceipt(
+      userId,
+      orderId,
+      file.buffer,
+      ext,
+    );
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderId },
+      data: {
+        paymentReceiptPath,
+        paymentReceiptUploadedAt: new Date(),
+      },
+      include: { items: { include: { dish: true } }, cook: true },
+    });
+
+    return attachCommissionFields(updated);
+  }
+
   async cancel(
     orderId: string,
     userId: string,
@@ -966,6 +1020,11 @@ export class OrderService {
       ];
       if (!cancellableUserStatuses.includes(order.status)) {
         throw new BadRequestException('Cannot cancel after preparation has started');
+      }
+      if (order.status === OrderStatus.AWAITING_PAYMENT && order.paymentReceiptPath) {
+        throw new BadRequestException(
+          'Payment receipt is under review; contact support to cancel this order',
+        );
       }
     }
 
