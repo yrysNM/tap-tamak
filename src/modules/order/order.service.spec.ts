@@ -352,15 +352,17 @@ describe('OrderService', () => {
     await expect(service.getOrderById('o1', 'u1', Role.COOK, 'cook-1')).rejects.toThrow(ForbiddenException);
   });
 
-  it('getOrderById allows cook for AWAITING_COOK_ACCEPTANCE', async () => {
+  it('getOrderById allows cook for AWAITING_COOK_ACCEPTANCE without customer details', async () => {
     const order = {
       id: 'o1',
       userId: 'u1',
       cookId: 'cook-1',
       status: OrderStatus.AWAITING_COOK_ACCEPTANCE,
       totalAmount: 5000,
+      deliveryAddress: 'Almaty, Abay 1',
+      contactPhone: '+77001234567',
       items: [],
-      user: {},
+      user: { firstName: 'Client', phone: '+77001234567' },
       cook: {},
     };
     const prisma = {
@@ -369,8 +371,9 @@ describe('OrderService', () => {
       },
     };
     const service = new OrderService(prisma as any, storageMock() as any);
+    const { user: _user, userId: _userId, contactPhone: _phone, ...cookVisible } = order;
     await expect(service.getOrderById('o1', 'u1', Role.COOK, 'cook-1')).resolves.toEqual({
-      ...order,
+      ...cookVisible,
       commissionPercent: 12,
       commission: 600,
       platformFee: 600,
