@@ -155,6 +155,90 @@ describe('OrderService', () => {
     await expect(service.prepareFromCart('user-1', checkoutDto())).rejects.toThrow(BadRequestException);
   });
 
+  describe('delivery zone', () => {
+    // Timiryazev 42, Bostandyk district; Karasai Batyr 82 is in Almaly district.
+    const inZone = { deliveryLatitude: 43.218, deliveryLongitude: 76.905 };
+    const outOfZone = { deliveryLatitude: 43.25, deliveryLongitude: 76.93 };
+
+    function serviceWithCook(location: { latitude: number | null; longitude: number | null }) {
+      const now = Date.now();
+      const prisma = {
+        cart: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'cart-1',
+            items: [
+              {
+                dishId: 'dish-1',
+                quantity: 1,
+                dish: { id: 'dish-1', cookId: 'cook-1', isAvailable: true, price: 1000, name: 'Plov' },
+              },
+            ],
+          }),
+        },
+        cook: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'cook-1',
+            businessName: 'Aliya',
+            rating: 5,
+            verificationStatus: VerificationStatus.APPROVED,
+            isAvailable: true,
+            workStartAt: new Date(now - 3600000),
+            workEndAt: new Date(now + 3600000),
+            ...location,
+            user: { firstName: 'A', lastName: 'B' },
+          }),
+        },
+        $transaction: jest.fn(),
+      };
+      return new OrderService(prisma as any, storageMock() as any);
+    }
+
+    afterEach(() => {
+      delete process.env.REQUIRE_DELIVERY_COORDS;
+    });
+
+    it('accepts an address in a delivery district with a cook within 2 km', async () => {
+      const service = serviceWithCook({ latitude: 43.22, longitude: 76.91 });
+      const result = await service.prepareFromCart('user-1', checkoutDto(inZone));
+      expect(result.itemsTotal).toBe(1000);
+    });
+
+    it('rejects an address outside the delivery districts', async () => {
+      const service = serviceWithCook({ latitude: 43.22, longitude: 76.91 });
+      await expect(service.prepareFromCart('user-1', checkoutDto(outOfZone))).rejects.toThrow(
+        /^DELIVERY_OUTSIDE_ZONE:/,
+      );
+    });
+
+    it('rejects a cook farther than 2 km from the address', async () => {
+      const service = serviceWithCook({ latitude: 43.25, longitude: 76.93 });
+      await expect(service.createFromCart('user-1', checkoutDto(inZone))).rejects.toThrow(
+        /^COOK_TOO_FAR:/,
+      );
+    });
+
+    it('rejects a cook without a location when the address is known', async () => {
+      const service = serviceWithCook({ latitude: null, longitude: null });
+      await expect(service.prepareFromCart('user-1', checkoutDto(inZone))).rejects.toThrow(
+        /^COOK_LOCATION_UNKNOWN:/,
+      );
+    });
+
+    it('keeps legacy clients without coordinates working while the flag is off', async () => {
+      const service = serviceWithCook({ latitude: null, longitude: null });
+      const result = await service.prepareFromCart('user-1', checkoutDto());
+      expect(result.itemsTotal).toBe(1000);
+    });
+
+    it('rejects checkout without coordinates when REQUIRE_DELIVERY_COORDS=true', async () => {
+      process.env.REQUIRE_DELIVERY_COORDS = 'true';
+      const service = serviceWithCook({ latitude: 43.22, longitude: 76.91 });
+      await expect(service.prepareFromCart('user-1', checkoutDto())).rejects.toThrow(
+        /^DELIVERY_COORDS_REQUIRED:/,
+      );
+    });
+  });
+
   it('listForCook excludes pre-kitchen statuses', async () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);

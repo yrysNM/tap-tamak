@@ -237,6 +237,9 @@ model Order {
   deliveryFee    Int            @default(0)
   /// Snapshot: city, street, house (single line as entered at checkout)
   deliveryAddress String
+  /// Delivery point (WGS84) sent by the app at checkout; null on legacy/web orders
+  deliveryLatitude  Float?
+  deliveryLongitude Float?
   discountAmount Int            @default(0)
   entrance       String?
   intercom       String?

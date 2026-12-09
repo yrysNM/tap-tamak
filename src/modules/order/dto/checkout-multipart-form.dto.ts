@@ -4,8 +4,10 @@ import {
   IsBoolean,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   ValidateIf,
@@ -79,4 +81,26 @@ export class CheckoutMultipartFormDto {
   @IsInt()
   @Min(0)
   discountAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Delivery point latitude (WGS84). Send together with deliveryLongitude.',
+    example: 43.2225,
+  })
+  @ValidateIf((o: CheckoutMultipartFormDto) => o.deliveryLatitude != null || o.deliveryLongitude != null)
+  @Type(() => Number)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(-90)
+  @Max(90)
+  deliveryLatitude?: number;
+
+  @ApiPropertyOptional({
+    description: 'Delivery point longitude (WGS84). Send together with deliveryLatitude.',
+    example: 76.8512,
+  })
+  @ValidateIf((o: CheckoutMultipartFormDto) => o.deliveryLatitude != null || o.deliveryLongitude != null)
+  @Type(() => Number)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(-180)
+  @Max(180)
+  deliveryLongitude?: number;
 }

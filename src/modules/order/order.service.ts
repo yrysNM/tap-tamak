@@ -15,6 +15,7 @@ import type { Express } from 'express';
 import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { isCookActiveNow } from '../cook/cook-availability.util';
+import { assertCookWithinReach, resolveDeliveryPoint } from './delivery-zone.util';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { AdminPatchOrderDto } from './dto/admin-patch-order.dto';
@@ -180,6 +181,8 @@ export class OrderService {
       saveAddress: form.saveAddress ?? false,
       savedAddressLabel: form.savedAddressLabel,
       discountAmount: form.discountAmount ?? 0,
+      deliveryLatitude: form.deliveryLatitude,
+      deliveryLongitude: form.deliveryLongitude,
     };
   }
 
@@ -279,6 +282,9 @@ export class OrderService {
       throw new BadRequestException('Some dishes are not available');
     }
 
+    // Delivery districts + cook distance (see delivery-zone.util.ts).
+    const deliveryPoint = resolveDeliveryPoint(dto);
+
     const byCook = this.groupCartItemsByCook(cart);
     const groups: CheckoutCookGroup[] = [];
 
@@ -293,6 +299,8 @@ export class OrderService {
           isAvailable: true,
           workStartAt: true,
           workEndAt: true,
+          latitude: true,
+          longitude: true,
           user: { select: { firstName: true, lastName: true } },
         },
       });
@@ -304,6 +312,7 @@ export class OrderService {
           `Cook "${cook.businessName}" is not active at this time`,
         );
       }
+      assertCookWithinReach(cook, deliveryPoint);
 
       groups.push({
         cookId,
@@ -397,6 +406,8 @@ export class OrderService {
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
+            deliveryLatitude: checkout.deliveryLatitude ?? null,
+            deliveryLongitude: checkout.deliveryLongitude ?? null,
             entrance: checkout.entrance?.trim() || null,
             intercom: checkout.intercom?.trim() || null,
             floor: checkout.floor?.trim() || null,
@@ -461,6 +472,8 @@ export class OrderService {
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
+            deliveryLatitude: checkout.deliveryLatitude ?? null,
+            deliveryLongitude: checkout.deliveryLongitude ?? null,
             entrance: checkout.entrance?.trim() || null,
             intercom: checkout.intercom?.trim() || null,
             floor: checkout.floor?.trim() || null,
