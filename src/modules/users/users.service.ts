@@ -18,6 +18,7 @@ const SALT_ROUNDS = 10;
 
 const TERMINAL_ORDER_STATUSES: OrderStatus[] = [
   OrderStatus.DELIVERED,
+  OrderStatus.CONFIRMED,
   OrderStatus.CANCELLED,
 ];
 

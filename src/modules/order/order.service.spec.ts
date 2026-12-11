@@ -813,4 +813,142 @@ describe('OrderService', () => {
     });
     expect(out.status).toBe(OrderStatus.COOKING);
   });
+  describe('payment window', () => {
+    const now = new Date('2026-12-12T10:00:00.000Z');
+
+    function sweepPrisma(expired: { id: string; userId: string }[], updatedCount = 1) {
+      const tx = {
+        order: { updateMany: jest.fn().mockResolvedValue({ count: updatedCount }) },
+        notification: { create: jest.fn().mockResolvedValue({}) },
+      };
+      return {
+        tx,
+        order: { findMany: jest.fn().mockResolvedValue(expired) },
+        $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+      };
+    }
+
+    it('cancels unpaid orders without a receipt once the window has passed', async () => {
+      const prisma = sweepPrisma([{ id: 'o1', userId: 'u1' }]);
+      const service = new OrderService(prisma as any, storageMock() as any);
+
+      await expect(service.cancelExpiredUnpaidOrders(now)).resolves.toBe(1);
+
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: OrderStatus.AWAITING_PAYMENT,
+            paymentStatus: { not: PaymentStatus.COMPLETED },
+            paymentReceiptPath: null,
+            createdAt: { lt: new Date('2026-12-12T09:55:00.000Z') },
+          },
+        }),
+      );
+      expect(prisma.tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'o1',
+          status: OrderStatus.AWAITING_PAYMENT,
+          paymentStatus: { not: PaymentStatus.COMPLETED },
+          paymentReceiptPath: null,
+        },
+        data: expect.objectContaining({ status: OrderStatus.CANCELLED }),
+      });
+      expect(prisma.tx.notification.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips an order that got paid or a receipt between the read and the cancel', async () => {
+      const prisma = sweepPrisma([{ id: 'o1', userId: 'u1' }], 0);
+      const service = new OrderService(prisma as any, storageMock() as any);
+
+      await expect(service.cancelExpiredUnpaidOrders(now)).resolves.toBe(0);
+      expect(prisma.tx.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('honours PAYMENT_TIMEOUT_MINUTES', async () => {
+      process.env.PAYMENT_TIMEOUT_MINUTES = '15';
+      try {
+        const prisma = sweepPrisma([]);
+        const service = new OrderService(prisma as any, storageMock() as any);
+        await service.cancelExpiredUnpaidOrders(now);
+        expect(prisma.order.findMany.mock.calls[0][0].where.createdAt).toEqual({
+          lt: new Date('2026-12-12T09:45:00.000Z'),
+        });
+      } finally {
+        delete process.env.PAYMENT_TIMEOUT_MINUTES;
+      }
+    });
+
+    it('getOrderById gives the customer the server payment deadline, none once a receipt is attached', async () => {
+      const createdAt = new Date('2026-12-12T10:00:00.000Z');
+      const base = {
+        id: 'o1',
+        userId: 'u1',
+        cookId: 'cook-1',
+        status: OrderStatus.AWAITING_PAYMENT,
+        paymentStatus: PaymentStatus.PENDING,
+        createdAt,
+        totalAmount: 5000,
+        deliveryFee: 1000,
+        items: [],
+      };
+      const findUnique = jest
+        .fn()
+        .mockResolvedValueOnce({ ...base, paymentReceiptPath: null })
+        .mockResolvedValueOnce({ ...base, paymentReceiptPath: 'orders/u1/receipt.jpg' });
+      const service = new OrderService({ order: { findUnique } } as any, storageMock() as any);
+
+      const open = await service.getOrderById('o1', 'u1', Role.USER);
+      expect((open as any).paymentDeadlineAt).toEqual(new Date('2026-12-12T10:05:00.000Z'));
+      const withReceipt = await service.getOrderById('o1', 'u1', Role.USER);
+      expect((withReceipt as any).paymentDeadlineAt).toBeNull();
+    });
+
+    it('uploadPaymentReceipt refuses when the order left AWAITING_PAYMENT meanwhile', async () => {
+      const prisma = {
+        order: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'o1',
+            userId: 'u1',
+            status: OrderStatus.AWAITING_PAYMENT,
+            paymentStatus: PaymentStatus.PENDING,
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+      };
+      const storage = { saveOrderPaymentReceipt: jest.fn().mockResolvedValue('orders/u1/r.jpg') };
+      const service = new OrderService(prisma as any, storage as any);
+      const file = { buffer: Buffer.from('x'), mimetype: 'image/jpeg', size: 1 } as any;
+
+      await expect(service.uploadPaymentReceipt('o1', 'u1', file)).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('CONFIRMED is final', () => {
+    const confirmed = {
+      id: 'o1',
+      userId: 'u1',
+      cookId: 'cook-1',
+      status: OrderStatus.CONFIRMED,
+      paymentStatus: PaymentStatus.COMPLETED,
+    };
+
+    it('cook cannot move a confirmed order back to COOKING', async () => {
+      const prisma = { order: { findUnique: jest.fn().mockResolvedValue(confirmed), update: jest.fn() } };
+      const service = new OrderService(prisma as any, storageMock() as any);
+      await expect(service.updateStatus('o1', 'cook-1', OrderStatus.COOKING)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+
+    it('neither customer nor cook can cancel a confirmed order', async () => {
+      const prisma = { order: { findUnique: jest.fn().mockResolvedValue(confirmed), update: jest.fn() } };
+      const service = new OrderService(prisma as any, storageMock() as any);
+      await expect(service.cancel('o1', 'u1', Role.USER)).rejects.toThrow(BadRequestException);
+      await expect(service.cancel('o1', 'cook-user', Role.COOK, 'cook-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+  });
 });

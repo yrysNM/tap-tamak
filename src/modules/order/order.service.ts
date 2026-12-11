@@ -27,6 +27,7 @@ import {
   DELIVERY_FEE,
   type OrderCommissionBreakdown,
 } from '../../common/order-commission.util';
+import { paymentDeadlineFor, paymentTimeoutMinutes } from './payment-timeout';
 
 export interface CreateOrderResult {
   orderId: string;
@@ -64,6 +65,26 @@ interface CheckoutPricing {
 }
 
 const COOK_HIDDEN_STATUSES: OrderStatus[] = [OrderStatus.AWAITING_PAYMENT];
+
+const PAYMENT_TIMEOUT_REASON = 'Заказ отменён из-за отсутствия оплаты';
+
+/** Unpaid order with no receipt: the only state the payment window applies to. */
+const unpaidWithoutReceiptWhere: Prisma.OrderWhereInput = {
+  status: OrderStatus.AWAITING_PAYMENT,
+  paymentStatus: { not: PaymentStatus.COMPLETED },
+  paymentReceiptPath: null,
+};
+
+/** Adds `paymentDeadlineAt` (when the server cancels the unpaid order), or null when no window runs. */
+function withPaymentDeadline<
+  T extends { status: OrderStatus; paymentStatus: PaymentStatus; paymentReceiptPath: string | null; createdAt: Date },
+>(order: T): T & { paymentDeadlineAt: Date | null } {
+  const runs =
+    order.status === OrderStatus.AWAITING_PAYMENT &&
+    order.paymentStatus !== PaymentStatus.COMPLETED &&
+    !order.paymentReceiptPath;
+  return { ...order, paymentDeadlineAt: runs ? paymentDeadlineFor(order.createdAt) : null };
+}
 
 function assertOrderPaymentCompleted(paymentStatus: PaymentStatus): void {
   if (paymentStatus !== PaymentStatus.COMPLETED) {
@@ -719,7 +740,7 @@ export class OrderService {
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => withPaymentDeadline(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -790,7 +811,7 @@ export class OrderService {
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => withPaymentDeadline(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -823,7 +844,7 @@ export class OrderService {
       return toCookOrderView(attachCommissionFields(order));
     }
 
-    return attachCommissionFields(order);
+    return withPaymentDeadline(attachCommissionFields(order));
   }
 
   async getOrderByIdForAdmin(orderId: string): Promise<OrderWithAdminInclude & OrderCommissionBreakdown> {
@@ -969,7 +990,8 @@ export class OrderService {
       [OrderStatus.AWAITING_COOK_ACCEPTANCE]: [],
       [OrderStatus.AWAITING_PAYMENT]: [],
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED],
-      [OrderStatus.CONFIRMED]: [OrderStatus.COOKING],
+      // CONFIRMED is final: the customer confirmed receipt of a delivered order.
+      [OrderStatus.CONFIRMED]: [],
       [OrderStatus.COOKING]: [OrderStatus.READY],
       [OrderStatus.READY]: [OrderStatus.ON_THE_WAY],
       [OrderStatus.ON_THE_WAY]: [OrderStatus.DELIVERED],
@@ -1026,16 +1048,23 @@ export class OrderService {
       ext,
     );
 
-    const updated = await this.prisma.order.update({
-      where: { id: orderId },
+    // Conditional so a receipt never lands on an order the payment sweep or CRM just changed.
+    const { count } = await this.prisma.order.updateMany({
+      where: { id: orderId, status: OrderStatus.AWAITING_PAYMENT, paymentStatus: { not: PaymentStatus.COMPLETED } },
       data: {
         paymentReceiptPath,
         paymentReceiptUploadedAt: new Date(),
       },
+    });
+    if (count === 0) {
+      throw new BadRequestException('Receipt can only be attached while the order is awaiting payment');
+    }
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
       include: { items: { include: { dish: true } }, cook: true },
     });
-
-    return attachCommissionFields(updated);
+    return withPaymentDeadline(attachCommissionFields(updated));
   }
 
   async cancel(
@@ -1058,7 +1087,6 @@ export class OrderService {
         OrderStatus.AWAITING_COOK_ACCEPTANCE,
         OrderStatus.AWAITING_PAYMENT,
         OrderStatus.PENDING,
-        OrderStatus.CONFIRMED,
       ];
       if (!cancellableUserStatuses.includes(order.status)) {
         throw new BadRequestException('Cannot cancel after preparation has started');
@@ -1083,6 +1111,9 @@ export class OrderService {
       if (order.status === OrderStatus.DELIVERED) {
         throw new BadRequestException('Cannot cancel delivered order');
       }
+      if (order.status === OrderStatus.CONFIRMED || order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException('Order is already finished');
+      }
     }
 
     if (role === Role.ADMIN) {
@@ -1098,6 +1129,43 @@ export class OrderService {
     });
 
     return role === Role.COOK ? toCookOrderView(updated) : updated;
+  }
+
+  /**
+   * Cancels orders still unpaid, with no receipt, after the payment window (PAYMENT_TIMEOUT_MINUTES).
+   * Each cancel re-checks the state, so a receipt upload or CRM payment that lands first wins.
+   */
+  async cancelExpiredUnpaidOrders(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - paymentTimeoutMinutes() * 60_000);
+    const expired = await this.prisma.order.findMany({
+      where: { ...unpaidWithoutReceiptWhere, createdAt: { lt: cutoff } },
+      select: { id: true, userId: true },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+    });
+
+    let cancelled = 0;
+    for (const order of expired) {
+      const done = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.order.updateMany({
+          where: { id: order.id, ...unpaidWithoutReceiptWhere },
+          data: { status: OrderStatus.CANCELLED, rejectionReason: PAYMENT_TIMEOUT_REASON },
+        });
+        if (count === 0) return false;
+        await tx.notification.create({
+          data: {
+            userId: order.userId,
+            type: NotificationType.ORDER_UPDATE,
+            title: 'Заказ отменён',
+            body: PAYMENT_TIMEOUT_REASON,
+            data: { orderId: order.id },
+          },
+        });
+        return true;
+      });
+      if (done) cancelled += 1;
+    }
+    return cancelled;
   }
 
   async markOrderPaidByAdmin(orderId: string): Promise<OrderWithAdminInclude> {
