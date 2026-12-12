@@ -154,7 +154,7 @@ describe('UsersService.deleteAccount', () => {
     expect(prisma.order.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          status: { notIn: [OrderStatus.DELIVERED, OrderStatus.CANCELLED] },
+          status: { notIn: [OrderStatus.DELIVERED, OrderStatus.CONFIRMED, OrderStatus.CANCELLED] },
         }),
       }),
     );

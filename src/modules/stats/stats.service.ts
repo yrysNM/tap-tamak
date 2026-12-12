@@ -13,7 +13,6 @@ import { computeCommissionFromAggregateOrders, computeOrderCommission, orderFood
 const COOK_PENDING_STATUSES: OrderStatus[] = [
   OrderStatus.AWAITING_COOK_ACCEPTANCE,
   OrderStatus.COOKING,
-  OrderStatus.CONFIRMED,
   OrderStatus.READY,
   OrderStatus.ON_THE_WAY,
 ];
@@ -76,7 +75,7 @@ export class StatsService {
         where: {
           cookId: cook.id,
           paymentStatus: PaymentStatus.COMPLETED,
-          status: OrderStatus.DELIVERED,
+          status: { in: [OrderStatus.DELIVERED, OrderStatus.CONFIRMED] },
           createdAt: { gte: start, lt: end },
         },
       }),

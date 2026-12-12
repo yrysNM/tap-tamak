@@ -96,6 +96,24 @@ export class StorageService {
     return relative;
   }
 
+  /**
+   * Customer payment receipt: uploads/orders/{userId}/receipt-{orderId}-{uuid}.{ext}
+   */
+  async saveOrderPaymentReceipt(
+    userId: string,
+    orderId: string,
+    buffer: Buffer,
+    ext: string,
+  ): Promise<string> {
+    const safeExt = ext.startsWith('.') ? ext : `.${ext}`;
+    const name = `receipt-${orderId}-${uuid()}${safeExt}`;
+    const relative = join(ORDER_SEGMENT, userId, name).replace(/\\/g, '/');
+    const full = join(this.uploadRoot, relative);
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, buffer);
+    return relative;
+  }
+
   async saveGalleryFile(buffer: Buffer, ext: string): Promise<string> {
     const safeExt = ext.startsWith('.') ? ext : `.${ext}`;
     const name = `${uuid()}${safeExt}`;

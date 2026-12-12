@@ -15,6 +15,7 @@ import type { Express } from 'express';
 import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { isCookActiveNow } from '../cook/cook-availability.util';
+import { assertCookWithinReach, resolveDeliveryPoint } from './delivery-zone.util';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { AdminPatchOrderDto } from './dto/admin-patch-order.dto';
@@ -26,6 +27,7 @@ import {
   DELIVERY_FEE,
   type OrderCommissionBreakdown,
 } from '../../common/order-commission.util';
+import { paymentDeadlineFor, paymentTimeoutMinutes } from './payment-timeout';
 
 export interface CreateOrderResult {
   orderId: string;
@@ -64,6 +66,26 @@ interface CheckoutPricing {
 
 const COOK_HIDDEN_STATUSES: OrderStatus[] = [OrderStatus.AWAITING_PAYMENT];
 
+const PAYMENT_TIMEOUT_REASON = 'Заказ отменён из-за отсутствия оплаты';
+
+/** Unpaid order with no receipt: the only state the payment window applies to. */
+const unpaidWithoutReceiptWhere: Prisma.OrderWhereInput = {
+  status: OrderStatus.AWAITING_PAYMENT,
+  paymentStatus: { not: PaymentStatus.COMPLETED },
+  paymentReceiptPath: null,
+};
+
+/** Adds `paymentDeadlineAt` (when the server cancels the unpaid order), or null when no window runs. */
+function withPaymentDeadline<
+  T extends { status: OrderStatus; paymentStatus: PaymentStatus; paymentReceiptPath: string | null; createdAt: Date },
+>(order: T): T & { paymentDeadlineAt: Date | null } {
+  const runs =
+    order.status === OrderStatus.AWAITING_PAYMENT &&
+    order.paymentStatus !== PaymentStatus.COMPLETED &&
+    !order.paymentReceiptPath;
+  return { ...order, paymentDeadlineAt: runs ? paymentDeadlineFor(order.createdAt) : null };
+}
+
 function assertOrderPaymentCompleted(paymentStatus: PaymentStatus): void {
   if (paymentStatus !== PaymentStatus.COMPLETED) {
     throw new BadRequestException(
@@ -90,6 +112,14 @@ function cookingLifecycleTimestamps(
 const CHECKOUT_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_CHECKOUT_PHOTO_BYTES = 8 * 1024 * 1024;
 
+const RECEIPT_MIME_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf',
+};
+const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
+
 const adminOrderInclude = Prisma.validator<Prisma.OrderInclude>()({
   items: { include: { dish: true } },
   user: true,
@@ -97,6 +127,33 @@ const adminOrderInclude = Prisma.validator<Prisma.OrderInclude>()({
 });
 
 type OrderWithAdminInclude = Prisma.OrderGetPayload<{ include: typeof adminOrderInclude }>;
+
+/** What a cook may see of an order: dishes and delivery address, never who the customer is. */
+const cookOrderInclude = Prisma.validator<Prisma.OrderInclude>()({
+  items: { include: { dish: true } },
+});
+
+/** Fields that identify or let the cook reach the customer, or expose their payment documents. */
+const CUSTOMER_PRIVATE_ORDER_FIELDS = [
+  'user',
+  'userId',
+  'contactPhone',
+  'checkoutPhotoPath',
+  'paymentReceiptPath',
+  'paymentReceiptUploadedAt',
+  'paymentId',
+] as const;
+
+type CookOrderView<T> = Omit<T, (typeof CUSTOMER_PRIVATE_ORDER_FIELDS)[number]>;
+
+/** Strip customer identity/contact data from an order before it is returned to a cook. */
+export function toCookOrderView<T extends object>(order: T): CookOrderView<T> {
+  const copy = { ...order } as Record<string, unknown>;
+  for (const key of CUSTOMER_PRIVATE_ORDER_FIELDS) {
+    delete copy[key];
+  }
+  return copy as CookOrderView<T>;
+}
 
 @Injectable()
 export class OrderService {
@@ -145,6 +202,8 @@ export class OrderService {
       saveAddress: form.saveAddress ?? false,
       savedAddressLabel: form.savedAddressLabel,
       discountAmount: form.discountAmount ?? 0,
+      deliveryLatitude: form.deliveryLatitude,
+      deliveryLongitude: form.deliveryLongitude,
     };
   }
 
@@ -244,6 +303,9 @@ export class OrderService {
       throw new BadRequestException('Some dishes are not available');
     }
 
+    // Delivery districts + cook distance (see delivery-zone.util.ts).
+    const deliveryPoint = resolveDeliveryPoint(dto);
+
     const byCook = this.groupCartItemsByCook(cart);
     const groups: CheckoutCookGroup[] = [];
 
@@ -258,6 +320,8 @@ export class OrderService {
           isAvailable: true,
           workStartAt: true,
           workEndAt: true,
+          latitude: true,
+          longitude: true,
           user: { select: { firstName: true, lastName: true } },
         },
       });
@@ -269,6 +333,7 @@ export class OrderService {
           `Cook "${cook.businessName}" is not active at this time`,
         );
       }
+      assertCookWithinReach(cook, deliveryPoint);
 
       groups.push({
         cookId,
@@ -362,6 +427,8 @@ export class OrderService {
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
+            deliveryLatitude: checkout.deliveryLatitude ?? null,
+            deliveryLongitude: checkout.deliveryLongitude ?? null,
             entrance: checkout.entrance?.trim() || null,
             intercom: checkout.intercom?.trim() || null,
             floor: checkout.floor?.trim() || null,
@@ -426,6 +493,8 @@ export class OrderService {
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
+            deliveryLatitude: checkout.deliveryLatitude ?? null,
+            deliveryLongitude: checkout.deliveryLongitude ?? null,
             entrance: checkout.entrance?.trim() || null,
             intercom: checkout.intercom?.trim() || null,
             floor: checkout.floor?.trim() || null,
@@ -465,7 +534,7 @@ export class OrderService {
     orderId: string,
     cookId: string,
     preparationTimeMinutes: number,
-  ): Promise<{ preparationTimeMinutes: number; order: OrderWithAdminInclude }> {
+  ) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
     });
@@ -502,12 +571,12 @@ export class OrderService {
 
     const full = await this.prisma.order.findUniqueOrThrow({
       where: { id: orderId },
-      include: adminOrderInclude,
+      include: cookOrderInclude,
     });
-    return { preparationTimeMinutes, order: full };
+    return { preparationTimeMinutes, order: toCookOrderView(full) };
   }
 
-  async rejectCookOrder(orderId: string, cookId: string, reason: string): Promise<OrderWithAdminInclude> {
+  async rejectCookOrder(orderId: string, cookId: string, reason: string) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) {
       throw new NotFoundException('Order not found');
@@ -540,10 +609,11 @@ export class OrderService {
       });
     });
 
-    return this.prisma.order.findUniqueOrThrow({
+    const rejected = await this.prisma.order.findUniqueOrThrow({
       where: { id: orderId },
-      include: adminOrderInclude,
+      include: cookOrderInclude,
     });
+    return toCookOrderView(rejected);
   }
 
   async acceptDeliveredOrder(orderId: string, userId: string) {
@@ -637,13 +707,13 @@ export class OrderService {
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
-        include: { items: { include: { dish: true } }, user: true },
+        include: cookOrderInclude,
       }),
       this.prisma.order.count({ where }),
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => toCookOrderView(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -670,7 +740,7 @@ export class OrderService {
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => withPaymentDeadline(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -702,13 +772,13 @@ export class OrderService {
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
-        include: { items: { include: { dish: true } }, user: true },
+        include: cookOrderInclude,
       }),
       this.prisma.order.count({ where }),
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => toCookOrderView(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -741,7 +811,7 @@ export class OrderService {
     ]);
 
     return {
-      items: items.map(attachCommissionFields),
+      items: items.map((o) => withPaymentDeadline(attachCommissionFields(o))),
       meta: {
         total,
         page,
@@ -771,9 +841,10 @@ export class OrderService {
       if (COOK_HIDDEN_STATUSES.includes(order.status)) {
         throw new ForbiddenException();
       }
+      return toCookOrderView(attachCommissionFields(order));
     }
 
-    return attachCommissionFields(order);
+    return withPaymentDeadline(attachCommissionFields(order));
   }
 
   async getOrderByIdForAdmin(orderId: string): Promise<OrderWithAdminInclude & OrderCommissionBreakdown> {
@@ -919,7 +990,8 @@ export class OrderService {
       [OrderStatus.AWAITING_COOK_ACCEPTANCE]: [],
       [OrderStatus.AWAITING_PAYMENT]: [],
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED],
-      [OrderStatus.CONFIRMED]: [OrderStatus.COOKING],
+      // CONFIRMED is final: the customer confirmed receipt of a delivered order.
+      [OrderStatus.CONFIRMED]: [],
       [OrderStatus.COOKING]: [OrderStatus.READY],
       [OrderStatus.READY]: [OrderStatus.ON_THE_WAY],
       [OrderStatus.ON_THE_WAY]: [OrderStatus.DELIVERED],
@@ -939,7 +1011,60 @@ export class OrderService {
       },
     });
 
-    return updated;
+    return toCookOrderView(updated);
+  }
+
+  async uploadPaymentReceipt(
+    orderId: string,
+    userId: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Receipt file is required (multipart field name: receipt)');
+    }
+    const ext = RECEIPT_MIME_EXT[file.mimetype];
+    if (!ext) {
+      throw new BadRequestException(`Receipt must be JPEG, PNG, WebP, or PDF (got ${file.mimetype})`);
+    }
+    if (file.size > MAX_RECEIPT_BYTES) {
+      throw new BadRequestException('Receipt must be at most 8MB');
+    }
+
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.userId !== userId) {
+      throw new ForbiddenException();
+    }
+    if (order.status !== OrderStatus.AWAITING_PAYMENT || order.paymentStatus === PaymentStatus.COMPLETED) {
+      throw new BadRequestException('Receipt can only be attached while the order is awaiting payment');
+    }
+
+    const paymentReceiptPath = await this.storage.saveOrderPaymentReceipt(
+      userId,
+      orderId,
+      file.buffer,
+      ext,
+    );
+
+    // Conditional so a receipt never lands on an order the payment sweep or CRM just changed.
+    const { count } = await this.prisma.order.updateMany({
+      where: { id: orderId, status: OrderStatus.AWAITING_PAYMENT, paymentStatus: { not: PaymentStatus.COMPLETED } },
+      data: {
+        paymentReceiptPath,
+        paymentReceiptUploadedAt: new Date(),
+      },
+    });
+    if (count === 0) {
+      throw new BadRequestException('Receipt can only be attached while the order is awaiting payment');
+    }
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: { items: { include: { dish: true } }, cook: true },
+    });
+    return withPaymentDeadline(attachCommissionFields(updated));
   }
 
   async cancel(
@@ -962,10 +1087,14 @@ export class OrderService {
         OrderStatus.AWAITING_COOK_ACCEPTANCE,
         OrderStatus.AWAITING_PAYMENT,
         OrderStatus.PENDING,
-        OrderStatus.CONFIRMED,
       ];
       if (!cancellableUserStatuses.includes(order.status)) {
         throw new BadRequestException('Cannot cancel after preparation has started');
+      }
+      if (order.status === OrderStatus.AWAITING_PAYMENT && order.paymentReceiptPath) {
+        throw new BadRequestException(
+          'Payment receipt is under review; contact support to cancel this order',
+        );
       }
     }
 
@@ -982,6 +1111,9 @@ export class OrderService {
       if (order.status === OrderStatus.DELIVERED) {
         throw new BadRequestException('Cannot cancel delivered order');
       }
+      if (order.status === OrderStatus.CONFIRMED || order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException('Order is already finished');
+      }
     }
 
     if (role === Role.ADMIN) {
@@ -996,7 +1128,44 @@ export class OrderService {
       },
     });
 
-    return updated;
+    return role === Role.COOK ? toCookOrderView(updated) : updated;
+  }
+
+  /**
+   * Cancels orders still unpaid, with no receipt, after the payment window (PAYMENT_TIMEOUT_MINUTES).
+   * Each cancel re-checks the state, so a receipt upload or CRM payment that lands first wins.
+   */
+  async cancelExpiredUnpaidOrders(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - paymentTimeoutMinutes() * 60_000);
+    const expired = await this.prisma.order.findMany({
+      where: { ...unpaidWithoutReceiptWhere, createdAt: { lt: cutoff } },
+      select: { id: true, userId: true },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+    });
+
+    let cancelled = 0;
+    for (const order of expired) {
+      const done = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.order.updateMany({
+          where: { id: order.id, ...unpaidWithoutReceiptWhere },
+          data: { status: OrderStatus.CANCELLED, rejectionReason: PAYMENT_TIMEOUT_REASON },
+        });
+        if (count === 0) return false;
+        await tx.notification.create({
+          data: {
+            userId: order.userId,
+            type: NotificationType.ORDER_UPDATE,
+            title: 'Заказ отменён',
+            body: PAYMENT_TIMEOUT_REASON,
+            data: { orderId: order.id },
+          },
+        });
+        return true;
+      });
+      if (done) cancelled += 1;
+    }
+    return cancelled;
   }
 
   async markOrderPaidByAdmin(orderId: string): Promise<OrderWithAdminInclude> {
