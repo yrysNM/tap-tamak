@@ -254,6 +254,17 @@ model Order {
   paymentReceiptPath       String?
   /// When the customer last uploaded the payment receipt
   paymentReceiptUploadedAt DateTime?
+  /// Exact amount the customer is asked to transfer: totalAmount minus a small discount (0..PAYMENT_UNIQUE_DISCOUNT_MAX)
+  /// so no two open orders share an amount and the operator finds the transfer in Kaspi Pay history. NULL on legacy rows.
+  payAmount                Int?
+  /// SHA-256 of the uploaded receipt file, to catch the same receipt reused on another order
+  receiptHash              String?
+  /// Receipt/transaction number read from the receipt, to catch reuse across orders
+  receiptNumber            String?
+  /// Automatic receipt reading result for the CRM (a hint, not proof of payment)
+  receiptCheck             Json?
+  /// When the "receipt waits for review" reminder was sent to admins
+  receiptReviewRemindedAt  DateTime?
   /// Set when cook rejects or CRM/admin cancels with a message
   rejectionReason String?
   /// Max dish cookingTime (minutes) snapshot when cook accepts
@@ -279,6 +290,8 @@ model Order {
   @@index([userId])
   @@index([cookId])
   @@index([basketId])
+  @@index([receiptHash])
+  @@index([receiptNumber])
 }
 
 model OrderItem {

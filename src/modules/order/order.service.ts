@@ -28,6 +28,9 @@ import {
   type OrderCommissionBreakdown,
 } from '../../common/order-commission.util';
 import { paymentDeadlineFor, paymentTimeoutMinutes } from './payment-timeout';
+import { createHash } from 'crypto';
+import { effectivePayAmount, pickPayAmount } from './payment-review/pay-amount';
+import { PaymentReviewService, receiptReviewMinutes } from './payment-review/payment-review.service';
 
 export interface CreateOrderResult {
   orderId: string;
@@ -75,15 +78,49 @@ const unpaidWithoutReceiptWhere: Prisma.OrderWhereInput = {
   paymentReceiptPath: null,
 };
 
-/** Adds `paymentDeadlineAt` (when the server cancels the unpaid order), or null when no window runs. */
-function withPaymentDeadline<
-  T extends { status: OrderStatus; paymentStatus: PaymentStatus; paymentReceiptPath: string | null; createdAt: Date },
->(order: T): T & { paymentDeadlineAt: Date | null } {
-  const runs =
-    order.status === OrderStatus.AWAITING_PAYMENT &&
-    order.paymentStatus !== PaymentStatus.COMPLETED &&
-    !order.paymentReceiptPath;
-  return { ...order, paymentDeadlineAt: runs ? paymentDeadlineFor(order.createdAt) : null };
+/** Open orders whose pay amounts must stay distinct; older ones are no longer matched against Kaspi history. */
+const PAY_AMOUNT_UNIQUE_WINDOW_MS = 24 * 60 * 60_000;
+
+type PaymentInfoSource = {
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentReceiptPath: string | null;
+  paymentReceiptUploadedAt: Date | null;
+  createdAt: Date;
+  totalAmount: number;
+  payAmount: number | null;
+};
+
+/**
+ * Adds `paymentDeadlineAt` (when the server cancels the unpaid order, or null when no window runs),
+ * `payAmount` (exact amount to transfer) and, while a receipt waits for the operator, `receiptReviewDueAt`.
+ */
+function withPaymentDeadline<T extends PaymentInfoSource>(
+  order: T,
+): T & { paymentDeadlineAt: Date | null; payAmount: number; receiptReviewDueAt: Date | null } {
+  const unpaid = order.status === OrderStatus.AWAITING_PAYMENT && order.paymentStatus !== PaymentStatus.COMPLETED;
+  const runs = unpaid && !order.paymentReceiptPath;
+  const reviewDue =
+    unpaid && order.paymentReceiptPath && order.paymentReceiptUploadedAt
+      ? new Date(order.paymentReceiptUploadedAt.getTime() + receiptReviewMinutes() * 60_000)
+      : null;
+  return {
+    ...order,
+    paymentDeadlineAt: runs ? paymentDeadlineFor(order.createdAt) : null,
+    payAmount: effectivePayAmount(order),
+    receiptReviewDueAt: reviewDue,
+  };
+}
+
+/** Operator-only receipt checks: the customer does not learn what is checked. */
+const RECEIPT_REVIEW_FIELDS = ['receiptHash', 'receiptNumber', 'receiptCheck', 'receiptReviewRemindedAt'] as const;
+
+function toCustomerOrderView<T extends object>(order: T): Omit<T, (typeof RECEIPT_REVIEW_FIELDS)[number]> {
+  const copy = { ...order } as Record<string, unknown>;
+  for (const key of RECEIPT_REVIEW_FIELDS) {
+    delete copy[key];
+  }
+  return copy as Omit<T, (typeof RECEIPT_REVIEW_FIELDS)[number]>;
 }
 
 function assertOrderPaymentCompleted(paymentStatus: PaymentStatus): void {
@@ -142,6 +179,8 @@ const CUSTOMER_PRIVATE_ORDER_FIELDS = [
   'paymentReceiptPath',
   'paymentReceiptUploadedAt',
   'paymentId',
+  'payAmount',
+  ...RECEIPT_REVIEW_FIELDS,
 ] as const;
 
 type CookOrderView<T> = Omit<T, (typeof CUSTOMER_PRIVATE_ORDER_FIELDS)[number]>;
@@ -160,7 +199,21 @@ export class OrderService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly paymentReview: PaymentReviewService,
   ) {}
+
+  /** Pay amounts already used by open orders, so a new order gets a distinct one. */
+  private async takenPayAmounts(tx: Prisma.TransactionClient): Promise<Set<number>> {
+    const open = await tx.order.findMany({
+      where: {
+        status: OrderStatus.AWAITING_PAYMENT,
+        paymentStatus: { not: PaymentStatus.COMPLETED },
+        createdAt: { gt: new Date(Date.now() - PAY_AMOUNT_UNIQUE_WINDOW_MS) },
+      },
+      select: { payAmount: true, totalAmount: true },
+    });
+    return new Set(open.map(effectivePayAmount));
+  }
 
   private extForCheckoutImageMime(mime: string): string {
     switch (mime) {
@@ -413,9 +466,12 @@ export class OrderService {
     const orderIds = await this.prisma.$transaction(async (tx) => {
       const createdIds: string[] = [];
       const baseOrderNumber = Date.now();
+      const takenAmounts = await this.takenPayAmounts(tx);
 
       for (let index = 0; index < groups.length; index += 1) {
         const group = groups[index];
+        const payAmount = pickPayAmount(group.pricing.totalAmount, takenAmounts);
+        takenAmounts.add(payAmount);
         const createdOrder = await tx.order.create({
           data: {
             orderNumber: `ORD-${baseOrderNumber}-${index + 1}`,
@@ -424,6 +480,7 @@ export class OrderService {
             basketId: cart.id,
             status: OrderStatus.AWAITING_PAYMENT,
             totalAmount: group.pricing.totalAmount,
+            payAmount,
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
@@ -479,9 +536,12 @@ export class OrderService {
     const orderIds = await this.prisma.$transaction(async (tx) => {
       const createdIds: string[] = [];
       const baseOrderNumber = Date.now();
+      const takenAmounts = await this.takenPayAmounts(tx);
 
       for (let index = 0; index < groups.length; index += 1) {
         const group = groups[index];
+        const payAmount = pickPayAmount(group.pricing.totalAmount, takenAmounts);
+        takenAmounts.add(payAmount);
         const createdOrder = await tx.order.create({
           data: {
             orderNumber: `ORD-${baseOrderNumber}-${index + 1}`,
@@ -490,6 +550,7 @@ export class OrderService {
             basketId: cart.id,
             status: OrderStatus.AWAITING_PAYMENT,
             totalAmount: group.pricing.totalAmount,
+            payAmount,
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
             deliveryAddress: checkout.addressLine.trim(),
@@ -740,7 +801,7 @@ export class OrderService {
     ]);
 
     return {
-      items: items.map((o) => withPaymentDeadline(attachCommissionFields(o))),
+      items: items.map((o) => toCustomerOrderView(withPaymentDeadline(attachCommissionFields(o)))),
       meta: {
         total,
         page,
@@ -844,7 +905,8 @@ export class OrderService {
       return toCookOrderView(attachCommissionFields(order));
     }
 
-    return withPaymentDeadline(attachCommissionFields(order));
+    const view = withPaymentDeadline(attachCommissionFields(order));
+    return role === Role.USER ? toCustomerOrderView(view) : view;
   }
 
   async getOrderByIdForAdmin(orderId: string): Promise<OrderWithAdminInclude & OrderCommissionBreakdown> {
@@ -852,7 +914,12 @@ export class OrderService {
       where: { id: orderId },
       include: adminOrderInclude,
     });
-    return attachCommissionFields(order);
+    return withPaymentDeadline(attachCommissionFields(order));
+  }
+
+  /** Counts of receipts waiting for the operator, for the CRM badge. */
+  paymentReviewSummary() {
+    return this.paymentReview.summary();
   }
 
   async patchOrderByAdmin(orderId: string, dto: AdminPatchOrderDto): Promise<OrderWithAdminInclude> {
@@ -1048,23 +1115,32 @@ export class OrderService {
       ext,
     );
 
+    const receiptHash = createHash('sha256').update(file.buffer).digest('hex');
+
     // Conditional so a receipt never lands on an order the payment sweep or CRM just changed.
+    // A new upload restarts the review: earlier check results and reminder belong to the old file.
     const { count } = await this.prisma.order.updateMany({
       where: { id: orderId, status: OrderStatus.AWAITING_PAYMENT, paymentStatus: { not: PaymentStatus.COMPLETED } },
       data: {
         paymentReceiptPath,
         paymentReceiptUploadedAt: new Date(),
+        receiptHash,
+        receiptNumber: null,
+        receiptCheck: Prisma.DbNull,
+        receiptReviewRemindedAt: null,
       },
     });
     if (count === 0) {
       throw new BadRequestException('Receipt can only be attached while the order is awaiting payment');
     }
 
+    this.paymentReview.analyzeInBackground(orderId, receiptHash, file.buffer, file.mimetype);
+
     const updated = await this.prisma.order.findUniqueOrThrow({
       where: { id: orderId },
       include: { items: { include: { dish: true } }, cook: true },
     });
-    return withPaymentDeadline(attachCommissionFields(updated));
+    return toCustomerOrderView(withPaymentDeadline(attachCommissionFields(updated)));
   }
 
   async cancel(
