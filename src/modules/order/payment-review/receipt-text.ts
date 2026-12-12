@@ -17,12 +17,9 @@ export type TimeCheck = 'OK' | 'BEFORE_ORDER' | 'NOT_FOUND';
 export interface ParsedReceipt {
   /** Amounts written next to a currency mark (₸, тг, KZT) or a "Сумма/Сома" label. */
   amounts: number[];
-  /** Every standalone number that could be an amount, used for matching. */
-  numbers: number[];
   receiptNumber: string | null;
   /** Receipt date/time converted to UTC. */
   paidAt: Date | null;
-  digits: string;
   text: string;
 }
 
@@ -57,7 +54,6 @@ const CURRENCY_AFTER = new RegExp(
   'giu',
 );
 const LABEL_BEFORE = new RegExp(String.raw`(?:сумма|сома|итого|барлығы|amount)[^\d\n]{0,20}?(?<![\d.,])${AMOUNT}`, 'giu');
-const ANY_NUMBER = new RegExp(String.raw`(?<![\d.,])${AMOUNT}(?![\d])`, 'gu');
 const RECEIPT_NO = /(?:квитанц\w*|чек\w*|түбіртек\w*|транзакц\w*|transaction|номер|№)[^\n\dA-Za-z]{0,30}([A-Za-z]{0,4}\d[\dA-Za-z-]{5,})/i;
 const DOTTED_DATE = /(\d{2})[./](\d{2})[./](\d{4})\D{1,6}(\d{1,2}):(\d{2})/;
 const WORD_DATE = /(\d{1,2})\s+([а-яёәіңғүұқөһ]+)\s+(\d{4})\D{1,6}(\d{1,2}):(\d{2})/i;
@@ -103,29 +99,43 @@ function parsePaidAt(text: string): Date | null {
 export function parseReceiptText(raw: string): ParsedReceipt {
   const text = raw.replace(/\r/g, '');
   const amounts = [...new Set([...collect(CURRENCY_AFTER, text), ...collect(LABEL_BEFORE, text)])];
-  const numbers = [...new Set(collect(ANY_NUMBER, text))];
   return {
     amounts,
-    numbers,
     receiptNumber: text.match(RECEIPT_NO)?.[1]?.toUpperCase() ?? null,
     paidAt: parsePaidAt(text),
-    digits: text.replace(/\D/g, ''),
     text,
   };
 }
 
+// Only an amount next to ₸ or a "Сумма" label counts: the same digits in a comment or a receipt number prove nothing.
 function checkAmount(parsed: ParsedReceipt, exp: ReceiptExpectation): AmountCheck {
-  const seen = new Set([...parsed.amounts, ...parsed.numbers]);
-  if (seen.has(exp.payAmount)) return 'MATCH';
-  if (seen.has(exp.totalAmount)) return 'TOTAL';
+  if (parsed.amounts.includes(exp.payAmount)) return 'MATCH';
+  if (parsed.amounts.includes(exp.totalAmount)) return 'TOTAL';
   return parsed.amounts.length ? 'MISMATCH' : 'NOT_FOUND';
 }
 
+/** Other sums of 100 ₸ or more beside the expected one: a comment could carry the expected figure. */
+function hasOtherAmounts(parsed: ParsedReceipt, exp: ReceiptExpectation): boolean {
+  return parsed.amounts.some((a) => a !== exp.payAmount && a !== exp.totalAmount && a >= 100);
+}
+
+// Kaspi masks the recipient's number (+7 706 *** ** 44): compare the digits that stay visible at its end.
+const PHONE_LIKE = /(?:\+7|(?<!\d)8)[\s(-]*\d{3}[\s)-]*[\d*•xх\s-]{5,}/giu;
+
+function phoneShown(parsed: ParsedReceipt, phone: string): boolean {
+  const want = phone.replace(/\D/g, '');
+  if (want.length < 10) return false;
+  return [...parsed.text.matchAll(PHONE_LIKE)].some((m) => {
+    const tail = m[0].match(/(\d[\d\s-]*)$/)?.[1].replace(/\D/g, '') ?? '';
+    return tail.length >= 2 && want.endsWith(tail);
+  });
+}
+
 function checkRecipient(parsed: ParsedReceipt, exp: ReceiptExpectation): RecipientCheck {
-  const phoneTail = (exp.recipientPhone ?? '').replace(/\D/g, '').slice(-4);
+  const phone = exp.recipientPhone ?? '';
   const nameToken = (exp.recipientName ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-  if (!phoneTail && !nameToken) return 'UNKNOWN';
-  const byPhone = phoneTail.length === 4 && parsed.digits.includes(phoneTail);
+  if (!phone.trim() && nameToken.length < 3) return 'UNKNOWN';
+  const byPhone = !!phone.trim() && phoneShown(parsed, phone);
   const byName = nameToken.length >= 3 && parsed.text.toLowerCase().includes(nameToken);
   return byPhone || byName ? 'MATCH' : 'MISMATCH';
 }
@@ -173,15 +183,19 @@ export function evaluateReceipt(
   if (amount === 'MISMATCH') reasons.push('AMOUNT_MISMATCH');
   if (amount === 'NOT_FOUND') reasons.push('AMOUNT_NOT_FOUND');
   if (amount === 'TOTAL') reasons.push('PAID_TOTAL_NOT_EXACT');
+  const otherAmounts = amount === 'MATCH' && hasOtherAmounts(parsed, exp);
+  if (otherAmounts) reasons.push('SEVERAL_AMOUNTS');
+  if (recipient === 'UNKNOWN') reasons.push('RECIPIENT_NOT_CONFIGURED');
   if (recipient === 'MISMATCH') reasons.push('RECIPIENT_MISMATCH');
   if (time === 'BEFORE_ORDER') reasons.push('RECEIPT_BEFORE_ORDER');
   if (time === 'NOT_FOUND') reasons.push('TIME_NOT_FOUND');
 
   let verdict: ReceiptVerdict = 'CHECK';
   // OCR misreads names and digits, so a missing recipient only asks for a closer look.
+  // The plain total is not "OK": another open order may have been given exactly that amount.
   if (duplicateOrderNumbers.length || amount === 'MISMATCH' || time === 'BEFORE_ORDER') {
     verdict = 'SUSPICIOUS';
-  } else if ((amount === 'MATCH' || amount === 'TOTAL') && time === 'OK' && recipient !== 'MISMATCH') {
+  } else if (amount === 'MATCH' && !otherAmounts && time === 'OK' && recipient === 'MATCH') {
     verdict = 'LOOKS_OK';
   }
 

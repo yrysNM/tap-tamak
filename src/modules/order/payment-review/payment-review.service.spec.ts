@@ -1,6 +1,7 @@
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { AdminNotifierService } from './admin-notifier.service';
 import { PaymentReviewService } from './payment-review.service';
+import { ReceiptReaderBusyError } from './receipt-reader.service';
 
 const OCR_RU = `Перевод успешно выполнен
 4497 т
@@ -30,6 +31,7 @@ function setup(opts: { text?: string | null; duplicates?: { orderNumber: string 
       findUnique: jest.fn().mockResolvedValue(order()),
       findMany: jest.fn().mockResolvedValue(opts.duplicates ?? []),
       updateMany: jest.fn().mockResolvedValue({ count: opts.updated ?? 1 }),
+      count: jest.fn().mockResolvedValue(1),
     },
   };
   const reader = {
@@ -76,7 +78,38 @@ describe('PaymentReviewService.analyze', () => {
       paymentReceiptUploadedAt: { lt: new Date('2026-12-12T14:06:00.000Z') },
       OR: [{ receiptHash: 'h1' }, { receiptNumber: 'QR1234567890' }],
     });
-    expect(notifier.send.mock.calls[0][0]).toContain('ORD-99-1');
+    expect(notifier.send).toHaveBeenCalledTimes(2);
+    expect(notifier.send.mock.calls[1][0]).toContain('Подозрительный чек: ORD-100-1');
+    expect(notifier.send.mock.calls[1][0]).toContain('ORD-99-1');
+  });
+
+  it('alerts about the new receipt before reading it, and sends no follow-up for a clean one', async () => {
+    const { reader, notifier, service } = setup();
+    reader.read.mockImplementationOnce(async () => {
+      expect(notifier.send).toHaveBeenCalledTimes(1);
+      return { text: OCR_RU, engine: 'ocr' };
+    });
+    await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
+    expect(notifier.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips reading a receipt that was replaced or confirmed while it waited in the queue', async () => {
+    const { prisma, reader, service } = setup();
+    reader.read.mockImplementationOnce(async (_b: Buffer, _m: string, stillWanted: () => Promise<boolean>) => {
+      prisma.order.count.mockResolvedValueOnce(0);
+      return (await stillWanted()) ? { text: OCR_RU, engine: 'ocr' } : 'stale';
+    });
+    expect(await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png')).toBeNull();
+    expect(prisma.order.count.mock.calls[0][0].where).toMatchObject({ id: 'o1', receiptHash: 'h1', status: 'AWAITING_PAYMENT' });
+    expect(prisma.order.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('marks the receipt not checked when too many are already waiting to be read', async () => {
+    const { reader, service } = setup();
+    reader.read.mockRejectedValueOnce(new ReceiptReaderBusyError());
+    const check = await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
+    expect(check?.verdict).toBe('NOT_CHECKED');
+    expect(check?.reasons).toContain('READER_BUSY');
   });
 
   it('does nothing when a newer receipt replaced this one', async () => {
@@ -86,10 +119,10 @@ describe('PaymentReviewService.analyze', () => {
     expect(notifier.send).not.toHaveBeenCalled();
   });
 
-  it('does not alert when the receipt was replaced during reading', async () => {
-    const { notifier, service } = setup({ updated: 0 });
+  it('drops the result and sends no follow-up when the receipt was replaced during reading', async () => {
+    const { notifier, service } = setup({ updated: 0, duplicates: [{ orderNumber: 'ORD-99-1' }] });
     expect(await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png')).toBeNull();
-    expect(notifier.send).not.toHaveBeenCalled();
+    expect(notifier.send).toHaveBeenCalledTimes(1);
   });
 
   it('still alerts, marked not checked, when reading is turned off', async () => {
@@ -128,6 +161,7 @@ describe('PaymentReviewService.remindOverdueReviews', () => {
     const where = prisma.order.findMany.mock.calls[0][0].where;
     expect(where.paymentReceiptUploadedAt).toEqual({ lt: new Date('2026-12-12T14:45:00.000Z') });
     expect(where.receiptReviewRemindedAt).toBeNull();
+    expect(where.receiptHash).toEqual({ not: null });
     expect(prisma.order.updateMany.mock.calls[0][0].where).toMatchObject({ id: 'o1', receiptReviewRemindedAt: null });
     expect(notifier.send).toHaveBeenCalledTimes(1);
     expect(notifier.send.mock.calls[0][0]).toContain('20 мин: ORD-1');

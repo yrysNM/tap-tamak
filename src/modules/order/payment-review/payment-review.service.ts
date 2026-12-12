@@ -3,8 +3,8 @@ import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AdminNotifierService } from './admin-notifier.service';
 import { effectivePayAmount } from './pay-amount';
-import { ReceiptReaderService, receiptOcrEnabled } from './receipt-reader.service';
-import { evaluateReceipt, parseReceiptText, type ReceiptCheckResult, type ReceiptVerdict } from './receipt-text';
+import { ReceiptReaderBusyError, ReceiptReaderService, receiptOcrEnabled, type ReceiptText } from './receipt-reader.service';
+import { evaluateReceipt, parseReceiptText, type ReceiptCheckResult } from './receipt-text';
 
 const DEFAULT_REVIEW_MINUTES = 15;
 
@@ -19,14 +19,6 @@ export const receiptAwaitingReviewWhere: Prisma.OrderWhereInput = {
   status: OrderStatus.AWAITING_PAYMENT,
   paymentStatus: { not: PaymentStatus.COMPLETED },
   paymentReceiptPath: { not: null },
-};
-
-const VERDICT_LABEL: Record<ReceiptVerdict, string> = {
-  LOOKS_OK: 'похоже на верный чек',
-  CHECK: 'нужно сверить вручную',
-  SUSPICIOUS: 'ПОДОЗРИТЕЛЬНО',
-  UNREADABLE: 'не удалось прочитать',
-  NOT_CHECKED: 'автопроверка выключена',
 };
 
 function formatKzt(amount: number): string {
@@ -53,12 +45,22 @@ export class PaymentReviewService {
   async analyze(orderId: string, receiptHash: string, buffer: Buffer, mimetype: string): Promise<ReceiptCheckResult | null> {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order || order.receiptHash !== receiptHash) return null;
+    const payAmount = effectivePayAmount(order);
 
-    let text: Awaited<ReturnType<ReceiptReaderService['read']>> = null;
+    // Tell the operator at once; the automatic check can take a while and only adds a hint.
+    await this.notifyNewReceipt(order.id, order.orderNumber, payAmount);
+
+    const stillCurrent = async () =>
+      (await this.prisma.order.count({ where: { id: orderId, receiptHash, ...receiptAwaitingReviewWhere } })) > 0;
+    let text: ReceiptText | null = null;
+    let busy = false;
     if (receiptOcrEnabled()) {
       try {
-        text = await this.reader.read(buffer, mimetype);
+        const result = await this.reader.read(buffer, mimetype, stillCurrent);
+        if (result === 'stale') return null;
+        text = result;
       } catch (err) {
+        busy = err instanceof ReceiptReaderBusyError;
         this.logger.warn(`Could not read receipt for ${order.orderNumber}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -79,19 +81,22 @@ export class PaymentReviewService {
       take: 5,
     });
 
+    // A failed or timed-out read still counts as attempted: the operator sees "unreadable", not "off".
+    const engine: ReceiptCheckResult['engine'] =
+      text?.engine ?? (receiptOcrEnabled() && !busy ? (mimetype === 'application/pdf' ? 'pdf' : 'ocr') : 'none');
     const check = evaluateReceipt(
       parsed,
       {
-        payAmount: effectivePayAmount(order),
+        payAmount,
         totalAmount: order.totalAmount,
         orderCreatedAt: order.createdAt,
         recipientPhone: process.env.PAYMENT_RECIPIENT_PHONE,
         recipientName: process.env.PAYMENT_RECIPIENT_NAME,
       },
       duplicates.map((d) => d.orderNumber),
-      // A failed or timed-out read still counts as attempted: the operator sees "unreadable", not "off".
-      text?.engine ?? (receiptOcrEnabled() ? (mimetype === 'application/pdf' ? 'pdf' : 'ocr') : 'none'),
+      engine,
     );
+    if (busy) check.reasons.push('READER_BUSY');
 
     // Only the receipt this check was made for: a newer upload replaces it.
     const { count } = await this.prisma.order.updateMany({
@@ -103,23 +108,32 @@ export class PaymentReviewService {
     });
     if (count === 0) return null;
 
-    await this.notifyNewReceipt(order.id, order.orderNumber, effectivePayAmount(order), check);
+    if (check.verdict === 'SUSPICIOUS' && (await stillCurrent())) {
+      await this.notifySuspicious(order.id, order.orderNumber, check);
+    }
     return check;
   }
 
-  private async notifyNewReceipt(orderId: string, orderNumber: string, payAmount: number, check: ReceiptCheckResult) {
-    const lines = [
-      `🧾 Новый чек: ${orderNumber}`,
-      `К оплате: ${formatKzt(payAmount)}`,
-      `Автопроверка: ${VERDICT_LABEL[check.verdict]}`,
-    ];
+  private async notifyNewReceipt(orderId: string, orderNumber: string, payAmount: number) {
+    const link = this.notifier.orderLink(orderId);
+    await this.notifier.send(
+      [
+        `🧾 Новый чек: ${orderNumber}`,
+        `Найдите в Kaspi Pay перевод на ${formatKzt(payAmount)} и подтвердите за ${receiptReviewMinutes()} мин.`,
+        ...(link ? [link] : []),
+      ].join('\n'),
+    );
+  }
+
+  private async notifySuspicious(orderId: string, orderNumber: string, check: ReceiptCheckResult) {
+    const lines = [`⚠️ Подозрительный чек: ${orderNumber}`];
     if (check.duplicateOrderNumbers.length) {
       lines.push(`Этот чек уже был в заказе: ${check.duplicateOrderNumbers.join(', ')}`);
     }
     if (check.amount === 'MISMATCH' && check.amountsFound.length) {
-      lines.push(`В чеке сумма: ${check.amountsFound.map(formatKzt).join(', ')}`);
+      lines.push(`В чеке сумма ${check.amountsFound.map(formatKzt).join(', ')}, ждём ${formatKzt(check.expectedAmount)}`);
     }
-    lines.push(`Проверьте поступление в Kaspi Pay за ${receiptReviewMinutes()} мин.`);
+    if (check.time === 'BEFORE_ORDER') lines.push('Чек сделан раньше заказа.');
     const link = this.notifier.orderLink(orderId);
     if (link) lines.push(link);
     await this.notifier.send(lines.join('\n'));
@@ -130,7 +144,13 @@ export class PaymentReviewService {
     const minutes = receiptReviewMinutes();
     const cutoff = new Date(now.getTime() - minutes * 60_000);
     const overdue = await this.prisma.order.findMany({
-      where: { ...receiptAwaitingReviewWhere, paymentReceiptUploadedAt: { lt: cutoff }, receiptReviewRemindedAt: null },
+      // Receipts uploaded before this feature have no hash: no burst of reminders for them on the first deploy.
+      where: {
+        ...receiptAwaitingReviewWhere,
+        receiptHash: { not: null },
+        paymentReceiptUploadedAt: { lt: cutoff },
+        receiptReviewRemindedAt: null,
+      },
       select: { id: true, orderNumber: true, payAmount: true, totalAmount: true, paymentReceiptUploadedAt: true },
       orderBy: { paymentReceiptUploadedAt: 'asc' },
       take: 50,

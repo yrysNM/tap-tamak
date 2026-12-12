@@ -63,11 +63,39 @@ describe('evaluateReceipt', () => {
     expect(result).toMatchObject({ verdict: 'LOOKS_OK', amount: 'MATCH', recipient: 'MATCH', time: 'OK' });
   });
 
-  it('accepts the plain total, but notes that the exact amount was not used', () => {
+  it('asks for a manual check when the plain total was paid instead of the exact amount', () => {
     const result = evaluateReceipt(parseReceiptText(OCR_RU), expectation({ payAmount: 4490, totalAmount: 4497 }), [], 'ocr');
-    expect(result.verdict).toBe('LOOKS_OK');
+    expect(result.verdict).toBe('CHECK');
     expect(result.amount).toBe('TOTAL');
     expect(result.reasons).toContain('PAID_TOTAL_NOT_EXACT');
+  });
+
+  it('ignores the expected figure when it is only in a comment, not next to ₸', () => {
+    const text = OCR_RU.replace('4497 т', 'Сумма 500 ₸').replace('Комиссия от', 'Комментарий 4497');
+    const result = evaluateReceipt(parseReceiptText(text), expectation(), [], 'ocr');
+    expect(result.amount).toBe('MISMATCH');
+    expect(result.verdict).toBe('SUSPICIOUS');
+  });
+
+  it('does not call it fine when another sum stands beside the expected one', () => {
+    const text = OCR_RU.replace('Комиссия от', 'Сумма 500 ₸');
+    const result = evaluateReceipt(parseReceiptText(text), expectation(), [], 'ocr');
+    expect(result.verdict).toBe('CHECK');
+    expect(result.reasons).toContain('SEVERAL_AMOUNTS');
+  });
+
+  it('matches the masked recipient phone by its visible last digits, not by a year', () => {
+    const noName = OCR_RU.replace('Ырысбек Н.', 'А. Б.');
+    expect(evaluateReceipt(parseReceiptText(noName), expectation(), [], 'ocr').recipient).toBe('MATCH');
+    const otherPhone = noName.replace('** 44', '** 17');
+    expect(evaluateReceipt(parseReceiptText(otherPhone), expectation({ recipientPhone: '+77010002026' }), [], 'ocr').recipient).toBe('MISMATCH');
+  });
+
+  it('never says fine when no recipient is configured', () => {
+    const result = evaluateReceipt(parseReceiptText(OCR_RU), expectation({ recipientPhone: null, recipientName: null }), [], 'ocr');
+    expect(result.recipient).toBe('UNKNOWN');
+    expect(result.verdict).toBe('CHECK');
+    expect(result.reasons).toContain('RECIPIENT_NOT_CONFIGURED');
   });
 
   it('is suspicious when the receipt shows another amount', () => {

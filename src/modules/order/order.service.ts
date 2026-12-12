@@ -708,10 +708,12 @@ export class OrderService {
       });
     });
 
-    return this.prisma.order.findUniqueOrThrow({
-      where: { id: orderId },
-      include: { items: { include: { dish: true } }, cook: true },
-    });
+    return toCustomerOrderView(
+      await this.prisma.order.findUniqueOrThrow({
+        where: { id: orderId },
+        include: { items: { include: { dish: true } }, cook: true },
+      }),
+    );
   }
 
   async rejectDeliveredOrder(orderId: string, userId: string, reason: string) {
@@ -750,10 +752,12 @@ export class OrderService {
       });
     });
 
-    return this.prisma.order.findUniqueOrThrow({
-      where: { id: orderId },
-      include: { items: { include: { dish: true } }, cook: true },
-    });
+    return toCustomerOrderView(
+      await this.prisma.order.findUniqueOrThrow({
+        where: { id: orderId },
+        include: { items: { include: { dish: true } }, cook: true },
+      }),
+    );
   }
 
   async listPendingCookAcceptance(cookId: string, page = 1, limit = 20) {
@@ -1204,7 +1208,8 @@ export class OrderService {
       },
     });
 
-    return role === Role.COOK ? toCookOrderView(updated) : updated;
+    if (role === Role.COOK) return toCookOrderView(updated);
+    return role === Role.USER ? toCustomerOrderView(updated) : updated;
   }
 
   /**
