@@ -23,7 +23,7 @@ docker tag "$IMAGE:$TAG" "$IMAGE:latest"
 rollback() {
   echo "Rolling back $SERVICE to the previous image"
   docker tag "$IMAGE:prev" "$IMAGE:latest"
-  docker compose up -d --no-build "$SERVICE"
+  docker compose up -d --no-build --force-recreate "$SERVICE"
   exit 1
 }
 
@@ -33,7 +33,7 @@ if [ "$SERVICE" = api ]; then
   docker compose run --rm --no-deps -T api npx prisma migrate deploy || rollback
 fi
 
-docker compose up -d --no-build "$SERVICE"
+docker compose up -d --no-build --force-recreate "$SERVICE"
 
 echo "Waiting for $CHECK_URL"
 for _ in $(seq 1 30); do
