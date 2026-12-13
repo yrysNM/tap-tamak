@@ -200,6 +200,8 @@ export class CookService {
     const now = new Date();
     const where: Prisma.CookWhereInput = {
       verificationStatus: VerificationStatus.APPROVED,
+      // A deleted or deactivated account keeps its cook row; it must not stay in the public list.
+      user: { isActive: true },
     };
     const blockedUserIds = params.viewerUserId
       ? await this.getBlockedUserIds(params.viewerUserId)
@@ -291,6 +293,7 @@ export class CookService {
         workStartAt: true,
         workEndAt: true,
         verificationStatus: true,
+        user: { select: { isActive: true } },
         verification: {
           select: {
             kitchenPhotoUrls: true,
@@ -298,7 +301,7 @@ export class CookService {
         },
       },
     });
-    if (!cook || cook.verificationStatus !== VerificationStatus.APPROVED) {
+    if (!cook || cook.verificationStatus !== VerificationStatus.APPROVED || cook.user?.isActive === false) {
       throw new NotFoundException('Cook not found');
     }
     if (viewerUserId) {
