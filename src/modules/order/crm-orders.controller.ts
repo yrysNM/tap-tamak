@@ -36,6 +36,16 @@ export class CrmOrdersController {
     return { items: result.items, meta: result.meta };
   }
 
+  @Get('payment-review/summary')
+  @ApiOperation({
+    summary: 'Receipts waiting for operator review',
+    description:
+      'Counts orders awaiting payment with a receipt attached (`waiting`) and those waiting longer than RECEIPT_REVIEW_MINUTES (`overdue`). Polled by the CRM for its badge and alerts.',
+  })
+  paymentReviewSummary() {
+    return this.orderService.paymentReviewSummary();
+  }
+
   @Get('payment-instructions')
   @ApiOperation({
     summary: 'Manual payment instructions for CRM',

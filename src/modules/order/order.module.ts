@@ -4,10 +4,12 @@ import { OrderController } from './order.controller';
 import { CrmOrdersController } from './crm-orders.controller';
 import { PrismaModule } from '../../core/database/prisma.module';
 import { PaymentTimeoutScheduler } from './payment-timeout.scheduler';
+import { PaymentReviewService } from './payment-review/payment-review.service';
+import { ReceiptReaderService } from './payment-review/receipt-reader.service';
 
 @Module({
   imports: [PrismaModule],
-  providers: [OrderService, PaymentTimeoutScheduler],
+  providers: [OrderService, PaymentTimeoutScheduler, PaymentReviewService, ReceiptReaderService],
   controllers: [OrderController, CrmOrdersController],
   exports: [OrderService],
 })

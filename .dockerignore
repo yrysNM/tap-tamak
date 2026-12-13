@@ -1,0 +1,10 @@
+node_modules
+.output
+.nuxt
+dist
+.env
+*.env
+uploads
+android
+ios
+.git

@@ -4,6 +4,10 @@ import { OrderService } from './order.service';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 
+function paymentReviewMock() {
+  return { analyzeInBackground: jest.fn(), summary: jest.fn() };
+}
+
 function storageMock() {
   return {
     saveOrderCheckoutPhoto: jest.fn().mockResolvedValue('orders/user-1/checkout-test.jpg'),
@@ -50,7 +54,7 @@ describe('OrderService', () => {
       $transaction: jest.fn(),
     };
 
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
 
     await expect(service.createFromCart('user-1', checkoutDto())).rejects.toThrow(
       /is not active at this time/,
@@ -88,7 +92,7 @@ describe('OrderService', () => {
       $transaction: jest.fn(),
     };
 
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const dto = checkoutDto({ city: 'Almaty', discountAmount: 0 });
     const result = await service.prepareFromCart('user-1', dto);
 
@@ -137,7 +141,7 @@ describe('OrderService', () => {
       },
       $transaction: jest.fn(),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const result = await service.prepareFromCart('user-1', checkoutDto({ discountAmount: 800 }));
     expect(result.itemsTotal).toBe(3000);
     expect(result.deliveryFee).toBe(1000);
@@ -151,7 +155,7 @@ describe('OrderService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.prepareFromCart('user-1', checkoutDto())).rejects.toThrow(BadRequestException);
   });
 
@@ -190,7 +194,7 @@ describe('OrderService', () => {
         },
         $transaction: jest.fn(),
       };
-      return new OrderService(prisma as any, storageMock() as any);
+      return new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     }
 
     afterEach(() => {
@@ -246,7 +250,7 @@ describe('OrderService', () => {
       order: { findMany, count },
       $transaction: jest.fn((ops: [Promise<unknown>, Promise<unknown>]) => Promise.all(ops)),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await service.listForCook('cook-1', 1, 20);
     expect(findMany).toHaveBeenCalled();
     expect(findMany.mock.calls[0][0].where).toMatchObject({
@@ -267,7 +271,7 @@ describe('OrderService', () => {
         }),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(
       service.updateStatus('o1', 'cook-1', OrderStatus.CONFIRMED),
     ).rejects.toThrow(BadRequestException);
@@ -312,7 +316,7 @@ describe('OrderService', () => {
       $transaction: jest.fn(),
     };
 
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await service.markOrderPaidByAdmin('o1');
     expect(orders.o1.status).toBe(OrderStatus.AWAITING_COOK_ACCEPTANCE);
     expect(orders.o1.paymentStatus).toBe(PaymentStatus.COMPLETED);
@@ -336,7 +340,7 @@ describe('OrderService', () => {
       update: jest.fn(),
     };
     const prisma = { order: orderApi, $transaction: jest.fn() };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await service.markOrderPaidByAdmin('o1');
     expect(orderApi.update).not.toHaveBeenCalled();
   });
@@ -351,7 +355,7 @@ describe('OrderService', () => {
         }),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.markOrderPaidByAdmin('o1')).rejects.toThrow(BadRequestException);
   });
 
@@ -380,7 +384,7 @@ describe('OrderService', () => {
       ),
     };
     const prisma = { order: orderApi, $transaction: jest.fn() };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await service.setOrderPaymentStatusByAdmin('o1', { paymentStatus: PaymentStatus.COMPLETED });
     expect(orders.o1.paymentStatus).toBe(PaymentStatus.COMPLETED);
     expect(orders.o1.status).toBe(OrderStatus.AWAITING_COOK_ACCEPTANCE);
@@ -396,7 +400,7 @@ describe('OrderService', () => {
         update: jest.fn(),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(
       service.setOrderStatusByAdmin('o1', OrderStatus.READY),
     ).rejects.toThrow(BadRequestException);
@@ -416,7 +420,7 @@ describe('OrderService', () => {
       },
       $transaction: jest.fn(),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.acceptCookOrder('o1', 'cook-1', 30)).rejects.toThrow(BadRequestException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -432,7 +436,7 @@ describe('OrderService', () => {
         }),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.getOrderById('o1', 'u1', Role.COOK, 'cook-1')).rejects.toThrow(ForbiddenException);
   });
 
@@ -454,7 +458,7 @@ describe('OrderService', () => {
         findUnique: jest.fn().mockResolvedValue(order),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const { user: _user, userId: _userId, contactPhone: _phone, ...cookVisible } = order;
     await expect(service.getOrderById('o1', 'u1', Role.COOK, 'cook-1')).resolves.toEqual({
       ...cookVisible,
@@ -471,6 +475,7 @@ describe('OrderService', () => {
     let createData: { basketId?: string; totalAmount?: number; status?: OrderStatus } = {};
     const mockTx = {
       order: {
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockImplementation(({ data }: { data: typeof createData }) => {
           createData = data;
           return Promise.resolve({ id: 'ord-json', ...data });
@@ -510,12 +515,26 @@ describe('OrderService', () => {
       $transaction: jest.fn(async (fn: (tx: typeof mockTx) => Promise<{ id: string }>) => fn(mockTx)),
     };
 
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const result = await service.createFromCart('user-1', checkoutDto({ discountAmount: 300 }));
     expect(result.orderId).toBe('ord-json');
     expect(createData.basketId).toBe('cart-1');
     expect(createData.totalAmount).toBe(3400);
     expect(createData.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect((createData as { payAmount?: number }).payAmount).toBe(3400);
+
+    // Another open order already asks for 3400 (and a legacy one for 3399): the new one gets 3398.
+    mockTx.order.findMany.mockResolvedValueOnce([
+      { payAmount: 3400, totalAmount: 3400 },
+      { payAmount: null, totalAmount: 3399 },
+    ]);
+    await service.createFromCart('user-1', checkoutDto({ discountAmount: 300 }));
+    expect((createData as { payAmount?: number }).payAmount).toBe(3398);
+    expect(createData.totalAmount).toBe(3400);
+    expect(mockTx.order.findMany.mock.calls[1][0].where).toMatchObject({
+      status: OrderStatus.AWAITING_PAYMENT,
+      paymentStatus: { not: PaymentStatus.COMPLETED },
+    });
   });
 
   it('createFromCartMultipart creates AWAITING_PAYMENT and saves photo', async () => {
@@ -531,6 +550,7 @@ describe('OrderService', () => {
       {};
     const mockTx = {
       order: {
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockImplementation(({ data }: { data: typeof createData }) => {
           createData = data;
           return Promise.resolve({ id: 'ord-new', ...data });
@@ -569,7 +589,7 @@ describe('OrderService', () => {
       },
       $transaction: jest.fn(async (fn: (tx: typeof mockTx) => Promise<{ id: string }>) => fn(mockTx)),
     };
-    const service = new OrderService(prisma as any, storage as any);
+    const service = new OrderService(prisma as any, storage as any, paymentReviewMock() as any);
     const form: CheckoutMultipartFormDto = {
       addressLine: 'ул. Тест, 1',
       contactPhone: '+77000000000',
@@ -623,7 +643,7 @@ describe('OrderService', () => {
         });
       }),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const out = await service.acceptCookOrder('o1', 'cook-1', 35);
     expect(out.preparationTimeMinutes).toBe(35);
     expect(out.order.id).toBe('o1');
@@ -664,7 +684,7 @@ describe('OrderService', () => {
         });
       }),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const order = await service.rejectCookOrder('o1', 'cook-1', 'Too busy');
     expect(order.rejectionReason).toBe('Too busy');
     expect(notifications).toHaveLength(1);
@@ -680,7 +700,7 @@ describe('OrderService', () => {
         }),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.updateStatus('o1', 'cook-1', OrderStatus.CONFIRMED)).rejects.toThrow(
       BadRequestException,
     );
@@ -721,7 +741,7 @@ describe('OrderService', () => {
         });
       }),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const order = await service.acceptDeliveredOrder('o1', 'u1');
     expect(order.status).toBe(OrderStatus.CONFIRMED);
     expect(updatePayload.status).toBe(OrderStatus.CONFIRMED);
@@ -765,7 +785,7 @@ describe('OrderService', () => {
         });
       }),
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const order = await service.rejectDeliveredOrder('o1', 'u1', 'Wrong items');
     expect(order.rejectionReason).toBe('Wrong items');
     expect(updatePayload.status).toBe(OrderStatus.CANCELLED);
@@ -784,7 +804,7 @@ describe('OrderService', () => {
         }),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     await expect(service.acceptDeliveredOrder('o1', 'u1')).rejects.toThrow(BadRequestException);
   });
 
@@ -805,7 +825,7 @@ describe('OrderService', () => {
         update: jest.fn().mockResolvedValue({}),
       },
     };
-    const service = new OrderService(prisma as any, storageMock() as any);
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const out = await service.setOrderStatusByAdmin('o1', OrderStatus.COOKING);
     expect(prisma.order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
@@ -830,7 +850,7 @@ describe('OrderService', () => {
 
     it('cancels unpaid orders without a receipt once the window has passed', async () => {
       const prisma = sweepPrisma([{ id: 'o1', userId: 'u1' }]);
-      const service = new OrderService(prisma as any, storageMock() as any);
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
 
       await expect(service.cancelExpiredUnpaidOrders(now)).resolves.toBe(1);
 
@@ -858,7 +878,7 @@ describe('OrderService', () => {
 
     it('skips an order that got paid or a receipt between the read and the cancel', async () => {
       const prisma = sweepPrisma([{ id: 'o1', userId: 'u1' }], 0);
-      const service = new OrderService(prisma as any, storageMock() as any);
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
 
       await expect(service.cancelExpiredUnpaidOrders(now)).resolves.toBe(0);
       expect(prisma.tx.notification.create).not.toHaveBeenCalled();
@@ -868,7 +888,7 @@ describe('OrderService', () => {
       process.env.PAYMENT_TIMEOUT_MINUTES = '15';
       try {
         const prisma = sweepPrisma([]);
-        const service = new OrderService(prisma as any, storageMock() as any);
+        const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
         await service.cancelExpiredUnpaidOrders(now);
         expect(prisma.order.findMany.mock.calls[0][0].where.createdAt).toEqual({
           lt: new Date('2026-12-12T09:45:00.000Z'),
@@ -895,7 +915,7 @@ describe('OrderService', () => {
         .fn()
         .mockResolvedValueOnce({ ...base, paymentReceiptPath: null })
         .mockResolvedValueOnce({ ...base, paymentReceiptPath: 'orders/u1/receipt.jpg' });
-      const service = new OrderService({ order: { findUnique } } as any, storageMock() as any);
+      const service = new OrderService({ order: { findUnique } } as any, storageMock() as any, paymentReviewMock() as any);
 
       const open = await service.getOrderById('o1', 'u1', Role.USER);
       expect((open as any).paymentDeadlineAt).toEqual(new Date('2026-12-12T10:05:00.000Z'));
@@ -916,10 +936,53 @@ describe('OrderService', () => {
         },
       };
       const storage = { saveOrderPaymentReceipt: jest.fn().mockResolvedValue('orders/u1/r.jpg') };
-      const service = new OrderService(prisma as any, storage as any);
+      const service = new OrderService(prisma as any, storage as any, paymentReviewMock() as any);
       const file = { buffer: Buffer.from('x'), mimetype: 'image/jpeg', size: 1 } as any;
 
       await expect(service.uploadPaymentReceipt('o1', 'u1', file)).rejects.toThrow(BadRequestException);
+    });
+
+    it('uploadPaymentReceipt stores the file hash, restarts the review and starts the check', async () => {
+      const stored = {
+        id: 'o1',
+        userId: 'u1',
+        status: OrderStatus.AWAITING_PAYMENT,
+        paymentStatus: PaymentStatus.PENDING,
+        paymentReceiptPath: 'orders/u1/r.jpg',
+        paymentReceiptUploadedAt: new Date(),
+        createdAt: new Date(),
+        totalAmount: 4500,
+        deliveryFee: 0,
+        payAmount: 4497,
+        receiptHash: 'abc',
+        receiptNumber: 'QR1',
+        receiptCheck: { verdict: 'LOOKS_OK' },
+      };
+      const prisma = {
+        order: {
+          findUnique: jest.fn().mockResolvedValue({ ...stored, paymentReceiptPath: null }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue(stored),
+        },
+      };
+      const storage = { saveOrderPaymentReceipt: jest.fn().mockResolvedValue('orders/u1/r.jpg') };
+      const review = paymentReviewMock();
+      const service = new OrderService(prisma as any, storage as any, review as any);
+      const file = { buffer: Buffer.from('receipt-bytes'), mimetype: 'image/png', size: 13 } as any;
+
+      const result = await service.uploadPaymentReceipt('o1', 'u1', file);
+
+      const hash = require('crypto').createHash('sha256').update('receipt-bytes').digest('hex');
+      expect(prisma.order.updateMany.mock.calls[0][0].data).toMatchObject({
+        receiptHash: hash,
+        receiptNumber: null,
+      });
+      expect(review.analyzeInBackground).toHaveBeenCalledWith('o1', hash, file.buffer, 'image/png');
+      expect(result.payAmount).toBe(4497);
+      expect(result.receiptReviewDueAt).toBeInstanceOf(Date);
+      for (const key of ['receiptHash', 'receiptNumber', 'receiptCheck']) {
+        expect(result).not.toHaveProperty(key);
+      }
     });
   });
 
@@ -934,7 +997,7 @@ describe('OrderService', () => {
 
     it('cook cannot move a confirmed order back to COOKING', async () => {
       const prisma = { order: { findUnique: jest.fn().mockResolvedValue(confirmed), update: jest.fn() } };
-      const service = new OrderService(prisma as any, storageMock() as any);
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
       await expect(service.updateStatus('o1', 'cook-1', OrderStatus.COOKING)).rejects.toThrow(
         BadRequestException,
       );
@@ -943,7 +1006,7 @@ describe('OrderService', () => {
 
     it('neither customer nor cook can cancel a confirmed order', async () => {
       const prisma = { order: { findUnique: jest.fn().mockResolvedValue(confirmed), update: jest.fn() } };
-      const service = new OrderService(prisma as any, storageMock() as any);
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
       await expect(service.cancel('o1', 'u1', Role.USER)).rejects.toThrow(BadRequestException);
       await expect(service.cancel('o1', 'cook-user', Role.COOK, 'cook-1')).rejects.toThrow(
         BadRequestException,

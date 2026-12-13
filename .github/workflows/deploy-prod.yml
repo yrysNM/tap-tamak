@@ -1,0 +1,55 @@
+name: Deploy API to prod
+
+# Every push to main builds the image on GitHub and ships it to the prod VM.
+# The VM has 1 GB of RAM, so images are never built there.
+# Needs one repository secret: PROD_SSH_KEY (private key allowed on the VM).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SERVICE: api
+  PROD_HOST: api.taptamak.duckdns.org
+  PROD_USER: ubuntu
+  PROD_KNOWN_HOST: api.taptamak.duckdns.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILu3zu+zbUjXDwIPP9nqMSK7f8+qkXWD0RKbVlLi+C6e
+  CHECK_URL: https://api.taptamak.duckdns.org/api/v1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t "deploy-$SERVICE:$GITHUB_SHA" .
+
+      - name: Pack image
+        run: docker save "deploy-$SERVICE:$GITHUB_SHA" | gzip -1 > image.tar.gz
+
+      - name: Set up SSH
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          test -n "$PROD_SSH_KEY" || { echo "Secret PROD_SSH_KEY is not set"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/prod
+          chmod 600 ~/.ssh/prod
+          printf '%s\n' "$PROD_KNOWN_HOST" > ~/.ssh/known_hosts
+
+      - name: Upload image and script
+        run: |
+          scp -i ~/.ssh/prod image.tar.gz "$PROD_USER@$PROD_HOST:/tmp/deploy-$SERVICE-$GITHUB_SHA.tar.gz"
+          scp -i ~/.ssh/prod .github/deploy/remote.sh "$PROD_USER@$PROD_HOST:/tmp/deploy-$SERVICE-$GITHUB_SHA.sh"
+
+      # The script runs from a file: commands like `docker compose run` read stdin.
+      - name: Restart on prod
+        run: ssh -i ~/.ssh/prod "$PROD_USER@$PROD_HOST" "bash /tmp/deploy-$SERVICE-$GITHUB_SHA.sh $SERVICE $GITHUB_SHA $CHECK_URL; rc=\$?; rm -f /tmp/deploy-$SERVICE-$GITHUB_SHA.sh; exit \$rc"
