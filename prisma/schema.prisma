@@ -264,7 +264,6 @@ model Order {
   /// Automatic receipt reading result for the CRM (a hint, not proof of payment)
   receiptCheck             Json?
   /// When the "receipt waits for review" reminder was sent to admins
-  receiptReviewRemindedAt  DateTime?
   /// Set when cook rejects or CRM/admin cancels with a message
   rejectionReason String?
   /// Max dish cookingTime (minutes) snapshot when cook accepts

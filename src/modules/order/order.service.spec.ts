@@ -957,7 +957,6 @@ describe('OrderService', () => {
         receiptHash: 'abc',
         receiptNumber: 'QR1',
         receiptCheck: { verdict: 'LOOKS_OK' },
-        receiptReviewRemindedAt: null,
       };
       const prisma = {
         order: {
@@ -977,12 +976,11 @@ describe('OrderService', () => {
       expect(prisma.order.updateMany.mock.calls[0][0].data).toMatchObject({
         receiptHash: hash,
         receiptNumber: null,
-        receiptReviewRemindedAt: null,
       });
       expect(review.analyzeInBackground).toHaveBeenCalledWith('o1', hash, file.buffer, 'image/png');
       expect(result.payAmount).toBe(4497);
       expect(result.receiptReviewDueAt).toBeInstanceOf(Date);
-      for (const key of ['receiptHash', 'receiptNumber', 'receiptCheck', 'receiptReviewRemindedAt']) {
+      for (const key of ['receiptHash', 'receiptNumber', 'receiptCheck']) {
         expect(result).not.toHaveProperty(key);
       }
     });

@@ -113,7 +113,7 @@ function withPaymentDeadline<T extends PaymentInfoSource>(
 }
 
 /** Operator-only receipt checks: the customer does not learn what is checked. */
-const RECEIPT_REVIEW_FIELDS = ['receiptHash', 'receiptNumber', 'receiptCheck', 'receiptReviewRemindedAt'] as const;
+const RECEIPT_REVIEW_FIELDS = ['receiptHash', 'receiptNumber', 'receiptCheck'] as const;
 
 function toCustomerOrderView<T extends object>(order: T): Omit<T, (typeof RECEIPT_REVIEW_FIELDS)[number]> {
   const copy = { ...order } as Record<string, unknown>;
@@ -1131,7 +1131,6 @@ export class OrderService {
         receiptHash,
         receiptNumber: null,
         receiptCheck: Prisma.DbNull,
-        receiptReviewRemindedAt: null,
       },
     });
     if (count === 0) {

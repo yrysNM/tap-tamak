@@ -1,5 +1,4 @@
 import { OrderStatus, PaymentStatus } from '@prisma/client';
-import { AdminNotifierService } from './admin-notifier.service';
 import { PaymentReviewService } from './payment-review.service';
 import { ReceiptReaderBusyError } from './receipt-reader.service';
 
@@ -37,9 +36,8 @@ function setup(opts: { text?: string | null; duplicates?: { orderNumber: string 
   const reader = {
     read: jest.fn().mockResolvedValue(opts.text === null ? null : { text: opts.text ?? OCR_RU, engine: 'ocr' }),
   };
-  const notifier = { send: jest.fn().mockResolvedValue(true), orderLink: jest.fn().mockReturnValue('https://crm.test/orders?order=o1') };
-  const service = new PaymentReviewService(prisma as any, reader as any, notifier as any);
-  return { prisma, reader, notifier, service };
+  const service = new PaymentReviewService(prisma as any, reader as any);
+  return { prisma, reader, service };
 }
 
 describe('PaymentReviewService.analyze', () => {
@@ -51,8 +49,8 @@ describe('PaymentReviewService.analyze', () => {
     delete process.env.RECEIPT_OCR_ENABLED;
   });
 
-  it('stores the check for this receipt and alerts operators without customer data', async () => {
-    const { prisma, notifier, service } = setup();
+  it('stores the check for this receipt', async () => {
+    const { prisma, service } = setup();
     const check = await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
 
     expect(check?.verdict).toBe('LOOKS_OK');
@@ -60,15 +58,10 @@ describe('PaymentReviewService.analyze', () => {
       where: { id: 'o1', receiptHash: 'h1' },
       data: expect.objectContaining({ receiptNumber: 'QR1234567890' }),
     });
-    const text = notifier.send.mock.calls[0][0] as string;
-    expect(text).toContain('ORD-100-1');
-    expect(text).toContain('4 497 ₸');
-    expect(text).toContain('https://crm.test/orders?order=o1');
-    expect(text).not.toContain('+77011112233');
   });
 
   it('flags a receipt already used on another order, by file hash or receipt number', async () => {
-    const { prisma, notifier, service } = setup({ duplicates: [{ orderNumber: 'ORD-99-1' }] });
+    const { prisma, service } = setup({ duplicates: [{ orderNumber: 'ORD-99-1' }] });
     const check = await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
 
     expect(check?.verdict).toBe('SUSPICIOUS');
@@ -78,19 +71,6 @@ describe('PaymentReviewService.analyze', () => {
       paymentReceiptUploadedAt: { lt: new Date('2026-12-12T14:06:00.000Z') },
       OR: [{ receiptHash: 'h1' }, { receiptNumber: 'QR1234567890' }],
     });
-    expect(notifier.send).toHaveBeenCalledTimes(2);
-    expect(notifier.send.mock.calls[1][0]).toContain('Подозрительный чек: ORD-100-1');
-    expect(notifier.send.mock.calls[1][0]).toContain('ORD-99-1');
-  });
-
-  it('alerts about the new receipt before reading it, and sends no follow-up for a clean one', async () => {
-    const { reader, notifier, service } = setup();
-    reader.read.mockImplementationOnce(async () => {
-      expect(notifier.send).toHaveBeenCalledTimes(1);
-      return { text: OCR_RU, engine: 'ocr' };
-    });
-    await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
-    expect(notifier.send).toHaveBeenCalledTimes(1);
   });
 
   it('skips reading a receipt that was replaced or confirmed while it waited in the queue', async () => {
@@ -113,25 +93,22 @@ describe('PaymentReviewService.analyze', () => {
   });
 
   it('does nothing when a newer receipt replaced this one', async () => {
-    const { reader, notifier, service } = setup();
+    const { reader, service } = setup();
     expect(await service.analyze('o1', 'other-hash', Buffer.from('x'), 'image/png')).toBeNull();
     expect(reader.read).not.toHaveBeenCalled();
-    expect(notifier.send).not.toHaveBeenCalled();
   });
 
-  it('drops the result and sends no follow-up when the receipt was replaced during reading', async () => {
-    const { notifier, service } = setup({ updated: 0, duplicates: [{ orderNumber: 'ORD-99-1' }] });
+  it('drops the result when the receipt was replaced during reading', async () => {
+    const { service } = setup({ updated: 0 });
     expect(await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png')).toBeNull();
-    expect(notifier.send).toHaveBeenCalledTimes(1);
   });
 
-  it('still alerts, marked not checked, when reading is turned off', async () => {
+  it('marks the receipt not checked when reading is turned off', async () => {
     process.env.RECEIPT_OCR_ENABLED = 'false';
-    const { reader, notifier, service } = setup();
+    const { reader, service } = setup();
     const check = await service.analyze('o1', 'h1', Buffer.from('x'), 'image/png');
     expect(reader.read).not.toHaveBeenCalled();
     expect(check?.verdict).toBe('NOT_CHECKED');
-    expect(notifier.send).toHaveBeenCalled();
   });
 
   it('survives a reader failure and reports the receipt as unreadable', async () => {
@@ -141,66 +118,20 @@ describe('PaymentReviewService.analyze', () => {
   });
 });
 
-describe('PaymentReviewService.remindOverdueReviews', () => {
+describe('PaymentReviewService.summary', () => {
   afterEach(() => {
     delete process.env.RECEIPT_REVIEW_MINUTES;
   });
 
-  it('reminds once per receipt waiting longer than the review window', async () => {
+  it('counts receipts waiting and those past the review window', async () => {
     process.env.RECEIPT_REVIEW_MINUTES = '15';
     const now = new Date('2026-12-12T15:00:00.000Z');
-    const { prisma, notifier, service } = setup();
-    prisma.order.findMany.mockResolvedValueOnce([
-      { id: 'o1', orderNumber: 'ORD-1', payAmount: 4497, totalAmount: 4500, paymentReceiptUploadedAt: new Date('2026-12-12T14:40:00.000Z') },
-      { id: 'o2', orderNumber: 'ORD-2', payAmount: null, totalAmount: 3000, paymentReceiptUploadedAt: new Date('2026-12-12T14:30:00.000Z') },
-    ]);
-    prisma.order.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
-
-    expect(await service.remindOverdueReviews(now)).toBe(1);
-
-    const where = prisma.order.findMany.mock.calls[0][0].where;
-    expect(where.paymentReceiptUploadedAt).toEqual({ lt: new Date('2026-12-12T14:45:00.000Z') });
-    expect(where.receiptReviewRemindedAt).toBeNull();
-    expect(where.receiptHash).toEqual({ not: null });
-    expect(prisma.order.updateMany.mock.calls[0][0].where).toMatchObject({ id: 'o1', receiptReviewRemindedAt: null });
-    expect(notifier.send).toHaveBeenCalledTimes(1);
-    expect(notifier.send.mock.calls[0][0]).toContain('20 мин: ORD-1');
-  });
-});
-
-describe('AdminNotifierService', () => {
-  const env = { ...process.env };
-  afterEach(() => {
-    process.env = { ...env };
-    jest.restoreAllMocks();
-  });
-
-  it('stays off without a bot token and chat id', async () => {
-    delete process.env.TELEGRAM_BOT_TOKEN;
-    delete process.env.TELEGRAM_ADMIN_CHAT_ID;
-    const fetchSpy = jest.spyOn(global, 'fetch');
-    const notifier = new AdminNotifierService();
-    expect(await notifier.send('hi')).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('posts to the configured chat and reports failures without throwing', async () => {
-    process.env.TELEGRAM_BOT_TOKEN = 'token';
-    process.env.TELEGRAM_ADMIN_CHAT_ID = '42';
-    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({ ok: true } as Response);
-    const notifier = new AdminNotifierService();
-    expect(await notifier.send('hi')).toBe(true);
-    expect(fetchSpy.mock.calls[0][0]).toBe('https://api.telegram.org/bottoken/sendMessage');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1]!.body as string)).toMatchObject({ chat_id: '42', text: 'hi' });
-
-    fetchSpy.mockRejectedValueOnce(new Error('network'));
-    expect(await notifier.send('hi')).toBe(false);
-  });
-
-  it('builds the CRM link only when CRM_PUBLIC_URL is set', () => {
-    delete process.env.CRM_PUBLIC_URL;
-    expect(new AdminNotifierService().orderLink('o1')).toBeNull();
-    process.env.CRM_PUBLIC_URL = 'https://crm.example.kz/';
-    expect(new AdminNotifierService().orderLink('o1')).toBe('https://crm.example.kz/orders?order=o1');
+    const prisma = {
+      order: { count: jest.fn(), findFirst: jest.fn() },
+      $transaction: jest.fn().mockResolvedValue([3, 1, { paymentReceiptUploadedAt: now }]),
+    };
+    const service = new PaymentReviewService(prisma as any, {} as any);
+    expect(await service.summary(now)).toEqual({ waiting: 3, overdue: 1, latestReceiptAt: now, reviewMinutes: 15 });
+    expect(prisma.order.count.mock.calls[1][0].where.paymentReceiptUploadedAt).toEqual({ lt: new Date('2026-12-12T14:45:00.000Z') });
   });
 });
