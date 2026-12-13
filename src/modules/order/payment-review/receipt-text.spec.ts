@@ -91,6 +91,12 @@ describe('evaluateReceipt', () => {
     expect(evaluateReceipt(parseReceiptText(otherPhone), expectation({ recipientPhone: '+77010002026' }), [], 'ocr').recipient).toBe('MISMATCH');
   });
 
+  it('takes the first name from a configured "Name.A" form', () => {
+    const text = OCR_RU.replace('Ырысбек Н.', 'Ерлан А.').replace('** 44', '** 00');
+    const result = evaluateReceipt(parseReceiptText(text), expectation({ recipientName: 'Ерлан.A', recipientPhone: null }), [], 'ocr');
+    expect(result.recipient).toBe('MATCH');
+  });
+
   it('never says fine when no recipient is configured', () => {
     const result = evaluateReceipt(parseReceiptText(OCR_RU), expectation({ recipientPhone: null, recipientName: null }), [], 'ocr');
     expect(result.recipient).toBe('UNKNOWN');

@@ -133,7 +133,7 @@ function phoneShown(parsed: ParsedReceipt, phone: string): boolean {
 
 function checkRecipient(parsed: ParsedReceipt, exp: ReceiptExpectation): RecipientCheck {
   const phone = exp.recipientPhone ?? '';
-  const nameToken = (exp.recipientName ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  const nameToken = (exp.recipientName ?? '').trim().split(/[\s.,]+/)[0]?.toLowerCase() ?? '';
   if (!phone.trim() && nameToken.length < 3) return 'UNKNOWN';
   const byPhone = !!phone.trim() && phoneShown(parsed, phone);
   const byName = nameToken.length >= 3 && parsed.text.toLowerCase().includes(nameToken);
