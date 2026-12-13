@@ -45,8 +45,11 @@ jobs:
           chmod 600 ~/.ssh/prod
           printf '%s\n' "$PROD_KNOWN_HOST" > ~/.ssh/known_hosts
 
-      - name: Upload image
-        run: scp -i ~/.ssh/prod image.tar.gz "$PROD_USER@$PROD_HOST:/tmp/deploy-$SERVICE-$GITHUB_SHA.tar.gz"
+      - name: Upload image and script
+        run: |
+          scp -i ~/.ssh/prod image.tar.gz "$PROD_USER@$PROD_HOST:/tmp/deploy-$SERVICE-$GITHUB_SHA.tar.gz"
+          scp -i ~/.ssh/prod .github/deploy/remote.sh "$PROD_USER@$PROD_HOST:/tmp/deploy-$SERVICE-$GITHUB_SHA.sh"
 
+      # The script runs from a file: commands like `docker compose run` read stdin.
       - name: Restart on prod
-        run: ssh -i ~/.ssh/prod "$PROD_USER@$PROD_HOST" bash -s -- "$SERVICE" "$GITHUB_SHA" "$CHECK_URL" < .github/deploy/remote.sh
+        run: ssh -i ~/.ssh/prod "$PROD_USER@$PROD_HOST" "bash /tmp/deploy-$SERVICE-$GITHUB_SHA.sh $SERVICE $GITHUB_SHA $CHECK_URL; rc=\$?; rm -f /tmp/deploy-$SERVICE-$GITHUB_SHA.sh; exit \$rc"

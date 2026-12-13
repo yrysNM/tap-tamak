@@ -30,7 +30,7 @@ rollback() {
 if [ "$SERVICE" = api ]; then
   echo "Applying database migrations"
   # The old container keeps serving while migrations run. They are not undone on rollback.
-  docker compose run --rm --no-deps -T api npx prisma migrate deploy || rollback
+  docker compose run --rm --no-deps -T api npx prisma migrate deploy </dev/null || rollback
 fi
 
 docker compose up -d --no-build --force-recreate "$SERVICE"
