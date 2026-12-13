@@ -194,6 +194,30 @@ describe('CookService', () => {
     expect(result.items[0].countDishes).toBe(12);
     expect(result.items[0]).not.toHaveProperty('_count');
     expect(result.items[0].profileImageUrl).toBe('/api/v1/uploads/cook-profile/cook-1.jpg');
+    expect(prisma.cook.findMany.mock.calls[0][0].where).toMatchObject({
+      verificationStatus: VerificationStatus.APPROVED,
+      user: { isActive: true },
+    });
+  });
+
+  it('hides the menu of a cook whose account was deleted', async () => {
+    const prisma = {
+      cook: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'cook-1',
+          userId: 'user-1',
+          businessName: 'Deleted Cook',
+          verificationStatus: VerificationStatus.APPROVED,
+          user: { isActive: false },
+          verification: null,
+        }),
+      },
+      menu: { findUnique: jest.fn() },
+    };
+    const service = new CookService(prisma as any, { getPublicUrl: jest.fn() } as any);
+
+    await expect(service.getMenuInformationForClient('cook-1', '2026-04-29')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.menu.findUnique).not.toHaveBeenCalled();
   });
 
   it('throws when cook profile is missing for informations endpoint', async () => {
