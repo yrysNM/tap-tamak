@@ -15,7 +15,11 @@ import type { Express } from 'express';
 import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { isCookActiveNow } from '../cook/cook-availability.util';
-import { assertCookWithinReach, resolveDeliveryPoint } from './delivery-zone.util';
+import {
+  assertCookWithinReach,
+  isDistanceExemptUser,
+  resolveDeliveryPoint,
+} from './delivery-zone.util';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { AdminPatchOrderDto } from './dto/admin-patch-order.dto';
@@ -358,6 +362,7 @@ export class OrderService {
 
     // Delivery districts + cook distance (see delivery-zone.util.ts).
     const deliveryPoint = resolveDeliveryPoint(dto);
+    const distanceExempt = isDistanceExemptUser(userId);
 
     const byCook = this.groupCartItemsByCook(cart);
     const groups: CheckoutCookGroup[] = [];
@@ -386,7 +391,7 @@ export class OrderService {
           `Cook "${cook.businessName}" is not active at this time`,
         );
       }
-      assertCookWithinReach(cook, deliveryPoint);
+      if (!distanceExempt) assertCookWithinReach(cook, deliveryPoint);
 
       groups.push({
         cookId,
@@ -910,7 +915,8 @@ export class OrderService {
     }
 
     const view = withPaymentDeadline(attachCommissionFields(order));
-    return role === Role.USER ? toCustomerOrderView(view) : view;
+    const asCustomer = role === Role.USER || order.userId === userId;
+    return asCustomer ? toCustomerOrderView(view) : view;
   }
 
   async getOrderByIdForAdmin(orderId: string): Promise<OrderWithAdminInclude & OrderCommissionBreakdown> {
@@ -1158,7 +1164,11 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    if (role === Role.USER) {
+    // Admins may also order as customers; they cancel their own orders by customer rules.
+    const asCustomer =
+      role === Role.USER || (role === Role.ADMIN && order.userId === userId);
+
+    if (asCustomer) {
       if (order.userId !== userId) {
         throw new ForbiddenException();
       }
@@ -1195,7 +1205,7 @@ export class OrderService {
       }
     }
 
-    if (role === Role.ADMIN) {
+    if (role === Role.ADMIN && !asCustomer) {
       throw new ForbiddenException();
     }
 
@@ -1208,7 +1218,7 @@ export class OrderService {
     });
 
     if (role === Role.COOK) return toCookOrderView(updated);
-    return role === Role.USER ? toCustomerOrderView(updated) : updated;
+    return asCustomer ? toCustomerOrderView(updated) : updated;
   }
 
   /**

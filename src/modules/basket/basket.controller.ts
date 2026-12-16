@@ -23,7 +23,7 @@ import { BasketService } from './basket.service';
 @ApiTags('basket')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.USER)
+@Roles(Role.USER, Role.ADMIN)
 @Controller('basket')
 export class BasketController {
   constructor(private readonly basketService: BasketService) {}

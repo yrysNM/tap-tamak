@@ -1014,4 +1014,38 @@ describe('OrderService', () => {
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('admin ordering as a customer', () => {
+    const pending = {
+      id: 'o2',
+      userId: 'admin-1',
+      cookId: 'cook-1',
+      status: OrderStatus.AWAITING_PAYMENT,
+      paymentStatus: PaymentStatus.PENDING,
+      paymentReceiptPath: null,
+    };
+
+    it('admin can cancel their own order by customer rules', async () => {
+      const prisma = {
+        order: {
+          findUnique: jest.fn().mockResolvedValue(pending),
+          update: jest.fn().mockResolvedValue({ ...pending, status: OrderStatus.CANCELLED }),
+        },
+      };
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.cancel('o2', 'admin-1', Role.ADMIN);
+      expect(prisma.order.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: OrderStatus.CANCELLED }) }),
+      );
+    });
+
+    it("admin still cannot cancel someone else's order here", async () => {
+      const prisma = {
+        order: { findUnique: jest.fn().mockResolvedValue(pending), update: jest.fn() },
+      };
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await expect(service.cancel('o2', 'admin-2', Role.ADMIN)).rejects.toThrow(ForbiddenException);
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+  });
 });

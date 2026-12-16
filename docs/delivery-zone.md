@@ -30,6 +30,9 @@ It is stored on `Order` (nullable columns, migration `20261209120000_order_deliv
 While `false`, checkouts without coordinates (web app, older mobile builds) still go through
 unchecked. Set it to `true` once every client sends coordinates.
 
+`DISTANCE_EXEMPT_USER_IDS` (default empty): comma-separated user ids of test accounts whose
+orders skip rule 2 (cook distance). Rule 1 (districts) still applies to them.
+
 ## Rollout
 
 1. Deploy the server with `REQUIRE_DELIVERY_COORDS` unset (nothing changes for clients that
