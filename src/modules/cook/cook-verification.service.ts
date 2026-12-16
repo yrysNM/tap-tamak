@@ -9,6 +9,7 @@ import { Prisma, VerificationStatus } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { SubmitCookVerificationDto } from './dto/submit-cook-verification.dto';
+import { assertAdminVerificationTransition } from './verification-status-transitions';
 
 const IMAGE_MIMES = new Set([
   'image/jpeg',
@@ -459,6 +460,7 @@ export class CookVerificationService {
     if (!cook.verification) {
       throw new ConflictException('Cook has not submitted verification documents yet');
     }
+    assertAdminVerificationTransition(cook.verificationStatus, status);
 
     if (status === VerificationStatus.REJECTED) {
       if (!rejectionReason?.trim()) {
