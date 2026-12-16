@@ -915,7 +915,8 @@ export class OrderService {
     }
 
     const view = withPaymentDeadline(attachCommissionFields(order));
-    return role === Role.USER ? toCustomerOrderView(view) : view;
+    const asCustomer = role === Role.USER || order.userId === userId;
+    return asCustomer ? toCustomerOrderView(view) : view;
   }
 
   async getOrderByIdForAdmin(orderId: string): Promise<OrderWithAdminInclude & OrderCommissionBreakdown> {
@@ -1163,7 +1164,11 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    if (role === Role.USER) {
+    // Admins may also order as customers; they cancel their own orders by customer rules.
+    const asCustomer =
+      role === Role.USER || (role === Role.ADMIN && order.userId === userId);
+
+    if (asCustomer) {
       if (order.userId !== userId) {
         throw new ForbiddenException();
       }
@@ -1200,7 +1205,7 @@ export class OrderService {
       }
     }
 
-    if (role === Role.ADMIN) {
+    if (role === Role.ADMIN && !asCustomer) {
       throw new ForbiddenException();
     }
 
@@ -1213,7 +1218,7 @@ export class OrderService {
     });
 
     if (role === Role.COOK) return toCookOrderView(updated);
-    return role === Role.USER ? toCustomerOrderView(updated) : updated;
+    return asCustomer ? toCustomerOrderView(updated) : updated;
   }
 
   /**
