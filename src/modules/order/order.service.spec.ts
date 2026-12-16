@@ -1048,4 +1048,83 @@ describe('OrderService', () => {
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('admin order edit keeps money in sync', () => {
+    const base = {
+      id: 'o9',
+      totalAmount: 4800,
+      payAmount: 4800,
+      deliveryFee: 1000,
+      discountAmount: 0,
+      status: OrderStatus.AWAITING_PAYMENT as OrderStatus,
+      paymentStatus: PaymentStatus.PENDING as PaymentStatus,
+      items: [
+        { price: 1500, quantity: 2 },
+        { price: 800, quantity: 1 },
+      ],
+    };
+
+    function setup(order: typeof base, openAmounts: number[] = []) {
+      const tx = {
+        order: {
+          findMany: jest.fn().mockResolvedValue(openAmounts.map((a) => ({ payAmount: a, totalAmount: a }))),
+          update: jest.fn().mockResolvedValue({}),
+        },
+      };
+      const prisma = {
+        order: {
+          findUniqueOrThrow: jest
+            .fn()
+            .mockResolvedValueOnce(order)
+            .mockResolvedValue({ ...order, items: [], status: order.status, createdAt: new Date() }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+      };
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      return { service, prisma, tx };
+    }
+
+    it('recomputes the total and the pay amount when delivery changes on an unpaid order', async () => {
+      const { service, prisma, tx } = setup(base, [3800]);
+      await service.patchOrderByAdmin('o9', { deliveryFee: 0 });
+      expect(tx.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: { not: 'o9' } }) }),
+      );
+      expect(tx.order.update).toHaveBeenCalledWith({
+        where: { id: 'o9' },
+        data: { deliveryFee: 0, totalAmount: 3800, payAmount: 3799 },
+      });
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+
+    it('ignores a typed total when the order has dishes', async () => {
+      const { service, tx } = setup(base);
+      await service.patchOrderByAdmin('o9', { totalAmount: 9999, discountAmount: 300 });
+      expect(tx.order.update).toHaveBeenCalledWith({
+        where: { id: 'o9' },
+        data: { discountAmount: 300, totalAmount: 4500, payAmount: 4500 },
+      });
+    });
+
+    it('leaves the pay amount alone on a paid order', async () => {
+      const paid = { ...base, paymentStatus: PaymentStatus.COMPLETED, status: OrderStatus.COOKING };
+      const { service, prisma } = setup(paid);
+      await service.patchOrderByAdmin('o9', { deliveryFee: 500 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o9' },
+        data: { deliveryFee: 500, totalAmount: 4300 },
+      });
+    });
+
+    it('does not touch money when only the address changes', async () => {
+      const { service, prisma } = setup(base);
+      await service.patchOrderByAdmin('o9', { deliveryAddress: ' New street 1 ' });
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o9' },
+        data: { deliveryAddress: 'New street 1' },
+      });
+    });
+  });
 });
