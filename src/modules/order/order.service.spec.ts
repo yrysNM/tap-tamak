@@ -808,7 +808,7 @@ describe('OrderService', () => {
     await expect(service.acceptDeliveredOrder('o1', 'u1')).rejects.toThrow(BadRequestException);
   });
 
-  it('setOrderStatusByAdmin forces status', async () => {
+  it('setOrderStatusByAdmin moves to the next step', async () => {
     const fullOrder = {
       id: 'o1',
       status: OrderStatus.COOKING,
@@ -820,7 +820,11 @@ describe('OrderService', () => {
       order: {
         findUniqueOrThrow: jest
           .fn()
-          .mockResolvedValueOnce({ id: 'o1', paymentStatus: PaymentStatus.COMPLETED })
+          .mockResolvedValueOnce({
+            id: 'o1',
+            status: OrderStatus.AWAITING_COOK_ACCEPTANCE,
+            paymentStatus: PaymentStatus.COMPLETED,
+          })
           .mockResolvedValueOnce(fullOrder),
         update: jest.fn().mockResolvedValue({}),
       },
@@ -984,6 +988,88 @@ describe('OrderService', () => {
         expect(result).not.toHaveProperty(key);
       }
     });
+  });
+
+  describe('CRM status changes follow the flow', () => {
+    function adminPrisma(order: { status: OrderStatus; paymentStatus: PaymentStatus }) {
+      return {
+        order: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'o1', ...order }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue({
+            id: 'o1',
+            ...order,
+            items: [],
+            user: {},
+            cook: { user: { firstName: 'a', lastName: 'b', phone: '1' } },
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+      };
+    }
+
+    it.each([
+      [OrderStatus.COOKING, OrderStatus.DELIVERED],
+      [OrderStatus.READY, OrderStatus.COOKING],
+      [OrderStatus.DELIVERED, OrderStatus.COOKING],
+      [OrderStatus.CONFIRMED, OrderStatus.COOKING],
+      [OrderStatus.CANCELLED, OrderStatus.COOKING],
+      [OrderStatus.COOKING, OrderStatus.CANCELLED],
+    ])('rejects order status %s → %s', async (from, to) => {
+      const prisma = adminPrisma({ status: from, paymentStatus: PaymentStatus.COMPLETED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await expect(service.setOrderStatusByAdmin('o1', to)).rejects.toThrow(BadRequestException);
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [OrderStatus.COOKING, OrderStatus.READY],
+      [OrderStatus.READY, OrderStatus.ON_THE_WAY],
+      [OrderStatus.ON_THE_WAY, OrderStatus.DELIVERED],
+      [OrderStatus.DELIVERED, OrderStatus.CONFIRMED],
+    ])('allows order status %s → %s', async (from, to) => {
+      const prisma = adminPrisma({ status: from, paymentStatus: PaymentStatus.COMPLETED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderStatusByAdmin('o1', to);
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: expect.objectContaining({ status: to }),
+      });
+    });
+
+    it.each([
+      [PaymentStatus.COMPLETED, PaymentStatus.FAILED, OrderStatus.COOKING],
+      [PaymentStatus.COMPLETED, PaymentStatus.PENDING, OrderStatus.COOKING],
+      [PaymentStatus.REFUNDED, PaymentStatus.COMPLETED, OrderStatus.CANCELLED],
+      [PaymentStatus.PENDING, PaymentStatus.REFUNDED, OrderStatus.AWAITING_PAYMENT],
+      [PaymentStatus.COMPLETED, PaymentStatus.REFUNDED, OrderStatus.COOKING],
+    ])('rejects payment %s → %s (order %s)', async (from, to, status) => {
+      const prisma = adminPrisma({ status, paymentStatus: from });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await expect(
+        service.setOrderPaymentStatusByAdmin('o1', { paymentStatus: to }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+
+    it('allows refunding a cancelled paid order', async () => {
+      const prisma = adminPrisma({ status: OrderStatus.CANCELLED, paymentStatus: PaymentStatus.COMPLETED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderPaymentStatusByAdmin('o1', { paymentStatus: PaymentStatus.REFUNDED });
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: expect.objectContaining({ paymentStatus: PaymentStatus.REFUNDED }),
+      });
+    });
+
+    it.each([OrderStatus.CONFIRMED, OrderStatus.CANCELLED])(
+      'admin cannot cancel a %s order',
+      async (status) => {
+        const prisma = adminPrisma({ status, paymentStatus: PaymentStatus.COMPLETED });
+        const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+        await expect(service.cancelOrderByAdmin('o1', 'x')).rejects.toThrow(BadRequestException);
+        expect(prisma.order.update).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('CONFIRMED is final', () => {

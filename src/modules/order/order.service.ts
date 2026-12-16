@@ -24,6 +24,11 @@ import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { AdminPatchOrderDto } from './dto/admin-patch-order.dto';
 import { AdminSetPaymentStatusDto } from './dto/admin-set-payment-status.dto';
+import {
+  assertAdminOrderTransition,
+  assertAdminPaymentTransition,
+  FINAL_ORDER_STATUSES,
+} from './admin-status-transitions';
 import type { PrepareFromCartResponseDto } from './dto/prepare-from-cart-response.dto';
 import {
   attachCommissionFields,
@@ -988,6 +993,7 @@ export class OrderService {
   async setOrderStatusByAdmin(orderId: string, status: OrderStatus): Promise<OrderWithAdminInclude> {
     const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     assertOrderPaymentCompleted(order.paymentStatus);
+    assertAdminOrderTransition(order.status, status);
     await this.prisma.order.update({
       where: { id: orderId },
       data: {
@@ -1013,6 +1019,9 @@ export class OrderService {
     ) {
       return this.getOrderByIdForAdmin(orderId);
     }
+    if (dto.paymentStatus !== order.paymentStatus) {
+      assertAdminPaymentTransition(order.paymentStatus, dto.paymentStatus, order.status);
+    }
 
     const data: Prisma.OrderUpdateInput = {
       paymentStatus: dto.paymentStatus,
@@ -1035,7 +1044,14 @@ export class OrderService {
   }
 
   async cancelOrderByAdmin(orderId: string, rejectionReason?: string): Promise<OrderWithAdminInclude> {
-    await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    if (FINAL_ORDER_STATUSES.includes(order.status)) {
+      throw new BadRequestException(
+        order.status === OrderStatus.CANCELLED
+          ? 'Заказ уже отменён.'
+          : 'Клиент уже подтвердил получение: заказ нельзя отменить.',
+      );
+    }
     return this.prisma.order.update({
       where: { id: orderId },
       data: {
