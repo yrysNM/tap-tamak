@@ -4,6 +4,7 @@ import {
   computeCommissionFromAggregateTotal,
   computeOrderCommission,
   orderFoodSubtotal,
+  orderTotalFromItems,
 } from './order-commission.util';
 import { DELIVERY_FEE } from './order-pricing.constants';
 
@@ -57,5 +58,24 @@ describe('order-commission.util', () => {
       platformFeePercent: 12,
       cookPayout: 2728,
     });
+  });
+});
+
+describe('orderTotalFromItems', () => {
+  const items = [
+    { price: 1500, quantity: 2 },
+    { price: 800, quantity: 1 },
+  ];
+
+  it('adds delivery to the dishes', () => {
+    expect(orderTotalFromItems(items, 1000)).toBe(4800);
+  });
+
+  it('subtracts a discount', () => {
+    expect(orderTotalFromItems(items, 1000, 300)).toBe(4500);
+  });
+
+  it('never goes below zero', () => {
+    expect(orderTotalFromItems(items, 0, 10_000)).toBe(0);
   });
 });

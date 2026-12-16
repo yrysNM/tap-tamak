@@ -18,6 +18,16 @@ export interface OrderCommissionBreakdown {
   cookPayout: number;
 }
 
+/** Order total from its dish lines: dishes + delivery − discount, never below zero (whole KZT). */
+export function orderTotalFromItems(
+  items: ReadonlyArray<{ price: number; quantity: number }>,
+  deliveryFee: number,
+  discountAmount = 0,
+): number {
+  const dishes = items.reduce((sum, item) => sum + Math.round(item.price) * item.quantity, 0);
+  return Math.max(0, dishes + Math.max(0, Math.round(deliveryFee)) - Math.max(0, Math.round(discountAmount)));
+}
+
 /** Food subtotal used as the commission base (excludes delivery fee). */
 export function orderFoodSubtotal(order: {
   totalAmount?: number;

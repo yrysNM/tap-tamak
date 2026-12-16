@@ -29,6 +29,7 @@ import {
   attachCommissionFields,
   computeOrderCommission,
   DELIVERY_FEE,
+  orderTotalFromItems,
   type OrderCommissionBreakdown,
 } from '../../common/order-commission.util';
 import { paymentDeadlineFor, paymentTimeoutMinutes } from './payment-timeout';
@@ -207,12 +208,13 @@ export class OrderService {
   ) {}
 
   /** Pay amounts already used by open orders, so a new order gets a distinct one. */
-  private async takenPayAmounts(tx: Prisma.TransactionClient): Promise<Set<number>> {
+  private async takenPayAmounts(tx: Prisma.TransactionClient, excludeOrderId?: string): Promise<Set<number>> {
     const open = await tx.order.findMany({
       where: {
         status: OrderStatus.AWAITING_PAYMENT,
         paymentStatus: { not: PaymentStatus.COMPLETED },
         createdAt: { gt: new Date(Date.now() - PAY_AMOUNT_UNIQUE_WINDOW_MS) },
+        ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}),
       },
       select: { payAmount: true, totalAmount: true },
     });
@@ -933,7 +935,10 @@ export class OrderService {
   }
 
   async patchOrderByAdmin(orderId: string, dto: AdminPatchOrderDto): Promise<OrderWithAdminInclude> {
-    await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    const current = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: { items: { select: { price: true, quantity: true } } },
+    });
 
     const data: Prisma.OrderUpdateInput = {};
     if (dto.deliveryAddress !== undefined) {
@@ -967,14 +972,40 @@ export class OrderService {
     if (dto.deliveryFee !== undefined) {
       data.deliveryFee = dto.deliveryFee;
     }
-    if (dto.totalAmount !== undefined) {
-      data.totalAmount = dto.totalAmount;
+    const moneyTouched =
+      dto.discountAmount !== undefined || dto.deliveryFee !== undefined || dto.totalAmount !== undefined;
+    let nextTotal = current.totalAmount;
+    if (moneyTouched) {
+      // The total always follows the dishes: dishes + delivery − discount. A typed total is only used
+      // for an order without dish lines (nothing to compute it from).
+      nextTotal =
+        current.items.length > 0
+          ? orderTotalFromItems(
+              current.items,
+              dto.deliveryFee ?? current.deliveryFee,
+              dto.discountAmount ?? current.discountAmount,
+            )
+          : (dto.totalAmount ?? current.totalAmount);
+      data.totalAmount = nextTotal;
     }
     if (dto.preparationTimeMinutes !== undefined) {
       data.preparationTimeMinutes = dto.preparationTimeMinutes;
     }
 
     if (Object.keys(data).length === 0) {
+      return this.getOrderByIdForAdmin(orderId);
+    }
+
+    const unpaid = current.paymentStatus !== PaymentStatus.COMPLETED;
+    if (nextTotal !== current.totalAmount && unpaid) {
+      // Keep the amount the customer is asked to transfer in step with the new total.
+      await this.prisma.$transaction(async (tx) => {
+        const taken = await this.takenPayAmounts(tx, orderId);
+        await tx.order.update({
+          where: { id: orderId },
+          data: { ...data, payAmount: pickPayAmount(nextTotal, taken) },
+        });
+      });
       return this.getOrderByIdForAdmin(orderId);
     }
 

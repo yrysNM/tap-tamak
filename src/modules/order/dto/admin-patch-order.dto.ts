@@ -65,7 +65,10 @@ export class AdminPatchOrderDto {
   @Min(0)
   deliveryFee?: number;
 
-  @ApiPropertyOptional()
+  /** Ignored for orders with dish lines: the server sets total = dishes + delivery − discount. */
+  @ApiPropertyOptional({
+    description: 'Ignored when the order has dish lines; the total is recomputed as dishes + delivery − discount.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
