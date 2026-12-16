@@ -15,7 +15,11 @@ import type { Express } from 'express';
 import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { isCookActiveNow } from '../cook/cook-availability.util';
-import { assertCookWithinReach, resolveDeliveryPoint } from './delivery-zone.util';
+import {
+  assertCookWithinReach,
+  isDistanceExemptUser,
+  resolveDeliveryPoint,
+} from './delivery-zone.util';
 import { CheckoutOrderDto } from './dto/checkout-order.dto';
 import { CheckoutMultipartFormDto } from './dto/checkout-multipart-form.dto';
 import { AdminPatchOrderDto } from './dto/admin-patch-order.dto';
@@ -358,6 +362,7 @@ export class OrderService {
 
     // Delivery districts + cook distance (see delivery-zone.util.ts).
     const deliveryPoint = resolveDeliveryPoint(dto);
+    const distanceExempt = isDistanceExemptUser(userId);
 
     const byCook = this.groupCartItemsByCook(cart);
     const groups: CheckoutCookGroup[] = [];
@@ -386,7 +391,7 @@ export class OrderService {
           `Cook "${cook.businessName}" is not active at this time`,
         );
       }
-      assertCookWithinReach(cook, deliveryPoint);
+      if (!distanceExempt) assertCookWithinReach(cook, deliveryPoint);
 
       groups.push({
         cookId,

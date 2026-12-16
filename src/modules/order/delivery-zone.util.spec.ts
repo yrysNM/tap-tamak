@@ -3,6 +3,7 @@ import {
   assertCookWithinReach,
   deliveryDistrictAt,
   distanceKm,
+  isDistanceExemptUser,
   MAX_COOK_DISTANCE_KM,
   requireDeliveryCoords,
   resolveDeliveryPoint,
@@ -93,5 +94,14 @@ describe('delivery-zone.util', () => {
         /^COOK_LOCATION_UNKNOWN:/,
       );
     });
+  });
+
+  it('exempts only the user ids listed in DISTANCE_EXEMPT_USER_IDS', () => {
+    const env = { DISTANCE_EXEMPT_USER_IDS: 'a-1, b-2' };
+    expect(isDistanceExemptUser('a-1', env)).toBe(true);
+    expect(isDistanceExemptUser('b-2', env)).toBe(true);
+    expect(isDistanceExemptUser('c-3', env)).toBe(false);
+    expect(isDistanceExemptUser('a-1', {})).toBe(false);
+    expect(isDistanceExemptUser('', { DISTANCE_EXEMPT_USER_IDS: '' })).toBe(false);
   });
 });

@@ -43,6 +43,20 @@ export function requireDeliveryCoords(env: NodeJS.ProcessEnv = process.env): boo
   return env.REQUIRE_DELIVERY_COORDS === 'true';
 }
 
+/**
+ * Test accounts that may order from a cook at any distance (the district rule
+ * still applies): comma-separated user ids in DISTANCE_EXEMPT_USER_IDS.
+ */
+export function isDistanceExemptUser(
+  userId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!userId) return false;
+  return (env.DISTANCE_EXEMPT_USER_IDS ?? '')
+    .split(',')
+    .some((id) => id.trim() === userId);
+}
+
 /** Ray casting; the districts are small enough to treat lat/lng as planar. */
 export function isInsideRing(p: GeoPoint, ring: readonly LatLngTuple[]): boolean {
   let inside = false;
