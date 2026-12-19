@@ -2,29 +2,22 @@ import { BadRequestException } from '@nestjs/common';
 import { VerificationStatus } from '@prisma/client';
 
 /**
- * Verification status changes a CRM operator may make. An approved cook can
- * only be rejected (revoked), never sent back to "pending"; the CRM shows the
- * same lists. The cook's own document upload moves them to UNDER_REVIEW.
+ * Verification status changes a CRM operator may make. Any status can be set
+ * from any other, so a status set by mistake can be undone (for example an
+ * approval sent back to UNDER_REVIEW). REJECTED still needs a reason. The CRM
+ * shows the same lists. The cook's own document upload moves them to UNDER_REVIEW.
  */
+const ALL_VERIFICATION_STATUSES = Object.values(VerificationStatus);
+
 export const ADMIN_VERIFICATION_STATUS_TRANSITIONS: Record<
   VerificationStatus,
   VerificationStatus[]
-> = {
-  [VerificationStatus.PENDING]: [
-    VerificationStatus.UNDER_REVIEW,
-    VerificationStatus.APPROVED,
-    VerificationStatus.REJECTED,
-  ],
-  [VerificationStatus.UNDER_REVIEW]: [
-    VerificationStatus.APPROVED,
-    VerificationStatus.REJECTED,
-  ],
-  [VerificationStatus.APPROVED]: [VerificationStatus.REJECTED],
-  [VerificationStatus.REJECTED]: [
-    VerificationStatus.UNDER_REVIEW,
-    VerificationStatus.APPROVED,
-  ],
-};
+> = Object.fromEntries(
+  ALL_VERIFICATION_STATUSES.map((from) => [
+    from,
+    ALL_VERIFICATION_STATUSES.filter((to) => to !== from),
+  ]),
+) as Record<VerificationStatus, VerificationStatus[]>;
 
 export function assertAdminVerificationTransition(
   from: VerificationStatus,
