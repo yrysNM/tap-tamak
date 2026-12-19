@@ -27,6 +27,9 @@ import { AdminSetPaymentStatusDto } from './dto/admin-set-payment-status.dto';
 import {
   assertAdminOrderTransition,
   assertAdminPaymentTransition,
+  isAdminOrderRollback,
+  restoreTimestamps,
+  rollbackTimestamps,
   FINAL_ORDER_STATUSES,
 } from './admin-status-transitions';
 import type { PrepareFromCartResponseDto } from './dto/prepare-from-cart-response.dto';
@@ -1025,13 +1028,18 @@ export class OrderService {
     const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     assertOrderPaymentCompleted(order.paymentStatus);
     assertAdminOrderTransition(order.status, status);
-    await this.prisma.order.update({
-      where: { id: orderId },
-      data: {
-        status,
-        ...cookingLifecycleTimestamps(order.status, status),
-      },
-    });
+    const data: Prisma.OrderUpdateInput = { status };
+    if (order.status === OrderStatus.CANCELLED) {
+      // Restoring a cancel made by mistake: drop its reason, line the step times up with the target.
+      data.rejectionReason = null;
+      Object.assign(data, restoreTimestamps(status, order));
+    } else if (isAdminOrderRollback(order.status, status)) {
+      // Going back: forget the times of the steps that are being undone.
+      Object.assign(data, rollbackTimestamps(status));
+    } else {
+      Object.assign(data, cookingLifecycleTimestamps(order.status, status));
+    }
+    await this.prisma.order.update({ where: { id: orderId }, data });
     return this.getOrderByIdForAdmin(orderId);
   }
 
@@ -1065,6 +1073,16 @@ export class OrderService {
     }
     if (dto.paymentStatus === PaymentStatus.COMPLETED && order.status === OrderStatus.AWAITING_PAYMENT) {
       data.status = OrderStatus.AWAITING_COOK_ACCEPTANCE;
+    }
+    // A payment confirmed by mistake is taken back: the order waits for payment again
+    // (the usual payment window starts over from now, see cancelExpiredUnpaidOrders).
+    if (
+      order.paymentStatus === PaymentStatus.COMPLETED &&
+      dto.paymentStatus !== PaymentStatus.COMPLETED &&
+      dto.paymentStatus !== PaymentStatus.REFUNDED &&
+      (order.status === OrderStatus.AWAITING_COOK_ACCEPTANCE || order.status === OrderStatus.PENDING)
+    ) {
+      data.status = OrderStatus.AWAITING_PAYMENT;
     }
 
     await this.prisma.order.update({
@@ -1275,7 +1293,8 @@ export class OrderService {
   async cancelExpiredUnpaidOrders(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - paymentTimeoutMinutes() * 60_000);
     const expired = await this.prisma.order.findMany({
-      where: { ...unpaidWithoutReceiptWhere, createdAt: { lt: cutoff } },
+      // updatedAt: an order sent back to "awaiting payment" from the CRM gets a fresh window.
+      where: { ...unpaidWithoutReceiptWhere, createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
       select: { id: true, userId: true },
       orderBy: { createdAt: 'asc' },
       take: 100,

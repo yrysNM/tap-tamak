@@ -865,6 +865,7 @@ describe('OrderService', () => {
             paymentStatus: { not: PaymentStatus.COMPLETED },
             paymentReceiptPath: null,
             createdAt: { lt: new Date('2026-12-12T09:55:00.000Z') },
+            updatedAt: { lt: new Date('2026-12-12T09:55:00.000Z') },
           },
         }),
       );
@@ -1009,11 +1010,11 @@ describe('OrderService', () => {
 
     it.each([
       [OrderStatus.COOKING, OrderStatus.DELIVERED],
-      [OrderStatus.READY, OrderStatus.COOKING],
-      [OrderStatus.DELIVERED, OrderStatus.COOKING],
-      [OrderStatus.CONFIRMED, OrderStatus.COOKING],
-      [OrderStatus.CANCELLED, OrderStatus.COOKING],
+      [OrderStatus.AWAITING_COOK_ACCEPTANCE, OrderStatus.READY],
       [OrderStatus.COOKING, OrderStatus.CANCELLED],
+      [OrderStatus.COOKING, OrderStatus.AWAITING_PAYMENT],
+      [OrderStatus.CANCELLED, OrderStatus.CONFIRMED],
+      [OrderStatus.CANCELLED, OrderStatus.AWAITING_PAYMENT],
     ])('rejects order status %s → %s', async (from, to) => {
       const prisma = adminPrisma({ status: from, paymentStatus: PaymentStatus.COMPLETED });
       const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
@@ -1026,6 +1027,11 @@ describe('OrderService', () => {
       [OrderStatus.READY, OrderStatus.ON_THE_WAY],
       [OrderStatus.ON_THE_WAY, OrderStatus.DELIVERED],
       [OrderStatus.DELIVERED, OrderStatus.CONFIRMED],
+      [OrderStatus.READY, OrderStatus.COOKING],
+      [OrderStatus.DELIVERED, OrderStatus.COOKING],
+      [OrderStatus.CONFIRMED, OrderStatus.DELIVERED],
+      [OrderStatus.COOKING, OrderStatus.AWAITING_COOK_ACCEPTANCE],
+      [OrderStatus.CANCELLED, OrderStatus.READY],
     ])('allows order status %s → %s', async (from, to) => {
       const prisma = adminPrisma({ status: from, paymentStatus: PaymentStatus.COMPLETED });
       const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
@@ -1036,10 +1042,62 @@ describe('OrderService', () => {
       });
     });
 
+    it('going back clears the times of the undone steps', async () => {
+      const prisma = adminPrisma({ status: OrderStatus.READY, paymentStatus: PaymentStatus.COMPLETED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderStatusByAdmin('o1', OrderStatus.COOKING);
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: { status: OrderStatus.COOKING, readyAt: null },
+      });
+    });
+
+    it('restoring a cancelled order drops the cancel reason', async () => {
+      const prisma = adminPrisma({ status: OrderStatus.CANCELLED, paymentStatus: PaymentStatus.COMPLETED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderStatusByAdmin('o1', OrderStatus.AWAITING_COOK_ACCEPTANCE);
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: {
+          status: OrderStatus.AWAITING_COOK_ACCEPTANCE,
+          rejectionReason: null,
+          cookingStartedAt: null,
+          readyAt: null,
+        },
+      });
+    });
+
+    it('taking back a confirmed payment sends the order back to awaiting payment', async () => {
+      const prisma = adminPrisma({
+        status: OrderStatus.AWAITING_COOK_ACCEPTANCE,
+        paymentStatus: PaymentStatus.COMPLETED,
+      });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderPaymentStatusByAdmin('o1', { paymentStatus: PaymentStatus.PENDING });
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: expect.objectContaining({
+          paymentStatus: PaymentStatus.PENDING,
+          status: OrderStatus.AWAITING_PAYMENT,
+        }),
+      });
+    });
+
+    it('allows undoing a refund set by mistake', async () => {
+      const prisma = adminPrisma({ status: OrderStatus.CANCELLED, paymentStatus: PaymentStatus.REFUNDED });
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await service.setOrderPaymentStatusByAdmin('o1', { paymentStatus: PaymentStatus.COMPLETED });
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: expect.objectContaining({ paymentStatus: PaymentStatus.COMPLETED }),
+      });
+    });
+
     it.each([
       [PaymentStatus.COMPLETED, PaymentStatus.FAILED, OrderStatus.COOKING],
       [PaymentStatus.COMPLETED, PaymentStatus.PENDING, OrderStatus.COOKING],
-      [PaymentStatus.REFUNDED, PaymentStatus.COMPLETED, OrderStatus.CANCELLED],
+      [PaymentStatus.COMPLETED, PaymentStatus.PENDING, OrderStatus.DELIVERED],
+      [PaymentStatus.REFUNDED, PaymentStatus.PENDING, OrderStatus.CANCELLED],
       [PaymentStatus.PENDING, PaymentStatus.REFUNDED, OrderStatus.AWAITING_PAYMENT],
       [PaymentStatus.COMPLETED, PaymentStatus.REFUNDED, OrderStatus.COOKING],
     ])('rejects payment %s → %s (order %s)', async (from, to, status) => {
