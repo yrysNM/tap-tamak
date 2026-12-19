@@ -41,10 +41,6 @@ export default () => ({
       merchantId: process.env.FREEDOM_MERCHANT_ID,
       secretKey: process.env.FREEDOM_SECRET_KEY,
     },
-    platformFeePercent: parseInt(
-      process.env.PLATFORM_FEE_PERCENT ?? '12',
-      10,
-    ),
   },
   geo: {
     geoapifyApiKey: process.env.GEOAPIFY_API_KEY,

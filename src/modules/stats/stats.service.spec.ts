@@ -27,8 +27,8 @@ describe('StatsService', () => {
           .mockResolvedValueOnce(1),
         aggregate: jest
           .fn()
-          .mockResolvedValueOnce({ _sum: { totalAmount: 15000 } })
-          .mockResolvedValueOnce({ _sum: { totalAmount: 90000 } }),
+          .mockResolvedValueOnce({ _sum: { totalAmount: 15000, deliveryFee: 0, commissionAmount: 1800 } })
+          .mockResolvedValueOnce({ _sum: { totalAmount: 90000, deliveryFee: 0, commissionAmount: 10800 } }),
       },
       dish: { count: jest.fn().mockResolvedValue(8) },
       menu: {
@@ -50,6 +50,7 @@ describe('StatsService', () => {
     expect(result.countDishes).toBe(8);
     expect(result.menuDishesToday).toBe(4);
     expect(result.isActiveNow).toBe(true);
+    expect(result.commissionPercent).toBe(12);
   });
 
   it('getCookStats throws when cook missing', async () => {
@@ -78,14 +79,18 @@ describe('StatsService', () => {
           .mockResolvedValueOnce(4),
         aggregate: jest
           .fn()
-          .mockResolvedValueOnce({ _sum: { totalAmount: 1_000_000 } })
-          .mockResolvedValueOnce({ _sum: { totalAmount: 25_000 } }),
+          // Past orders keep their own rate: the stored amounts are summed, not recomputed at 12%.
+          .mockResolvedValueOnce({ _sum: { totalAmount: 1_000_000, deliveryFee: 0, commissionAmount: 110_000 } })
+          .mockResolvedValueOnce({ _sum: { totalAmount: 26_000, deliveryFee: 1000, commissionAmount: 3000 } }),
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'o1',
             orderNumber: 'TT-001',
             status: OrderStatus.COOKING,
             totalAmount: 5000,
+            deliveryFee: 0,
+            commissionPercent: 10,
+            commissionAmount: 500,
             createdAt: new Date('2026-05-24T10:00:00.000Z'),
             cook: { businessName: 'Kitchen A' },
             user: { firstName: 'Ali', lastName: 'B' },
@@ -105,14 +110,16 @@ describe('StatsService', () => {
     expect(result.ordersToday).toBe(12);
     expect(result.awaitingPaymentOrders).toBe(4);
     expect(result.revenueTotal).toBe(1_000_000);
-    expect(result.revenueToday).toBe(25_000);
-    expect(result.commissionTotal).toBe(120_000);
+    expect(result.revenueToday).toBe(26_000);
+    expect(result.commissionPercent).toBe(12);
+    expect(result.commissionTotal).toBe(110_000);
     expect(result.commissionToday).toBe(3000);
-    expect(result.netPayoutTotal).toBe(880_000);
+    expect(result.netPayoutTotal).toBe(890_000);
     expect(result.netPayoutToday).toBe(22_000);
     expect(result.recentOrders).toHaveLength(1);
-    expect(result.recentOrders[0].commission).toBe(600);
-    expect(result.recentOrders[0].cookPayout).toBe(4400);
+    expect(result.recentOrders[0].commission).toBe(500);
+    expect(result.recentOrders[0].commissionPercent).toBe(10);
+    expect(result.recentOrders[0].cookPayout).toBe(4500);
     expect(result.recentOrders[0].cookName).toBe('Kitchen A');
     expect(prisma.user.count).toHaveBeenCalledWith({ where: { role: Role.USER } });
     expect(prisma.order.aggregate).toHaveBeenCalledWith(

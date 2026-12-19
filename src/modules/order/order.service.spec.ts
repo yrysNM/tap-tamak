@@ -1200,6 +1200,8 @@ describe('OrderService', () => {
       payAmount: 4800,
       deliveryFee: 1000,
       discountAmount: 0,
+      commissionPercent: 12 as number | null,
+      commissionAmount: 456 as number | null,
       status: OrderStatus.AWAITING_PAYMENT as OrderStatus,
       paymentStatus: PaymentStatus.PENDING as PaymentStatus,
       items: [
@@ -1237,7 +1239,7 @@ describe('OrderService', () => {
       );
       expect(tx.order.update).toHaveBeenCalledWith({
         where: { id: 'o9' },
-        data: { deliveryFee: 0, totalAmount: 3800, payAmount: 3799 },
+        data: { deliveryFee: 0, totalAmount: 3800, commissionPercent: 12, commissionAmount: 456, payAmount: 3799 },
       });
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
@@ -1247,7 +1249,7 @@ describe('OrderService', () => {
       await service.patchOrderByAdmin('o9', { totalAmount: 9999, discountAmount: 300 });
       expect(tx.order.update).toHaveBeenCalledWith({
         where: { id: 'o9' },
-        data: { discountAmount: 300, totalAmount: 4500, payAmount: 4500 },
+        data: { discountAmount: 300, totalAmount: 4500, commissionPercent: 12, commissionAmount: 420, payAmount: 4500 },
       });
     });
 
@@ -1258,7 +1260,17 @@ describe('OrderService', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(prisma.order.update).toHaveBeenCalledWith({
         where: { id: 'o9' },
-        data: { deliveryFee: 500, totalAmount: 4300 },
+        data: { deliveryFee: 500, totalAmount: 4300, commissionPercent: 12, commissionAmount: 456 },
+      });
+    });
+
+    it('keeps the rate the order was placed with when its money is edited', async () => {
+      const atTen = { ...base, commissionPercent: 10, commissionAmount: 380 };
+      const { service, tx } = setup(atTen);
+      await service.patchOrderByAdmin('o9', { discountAmount: 300 });
+      expect(tx.order.update).toHaveBeenCalledWith({
+        where: { id: 'o9' },
+        data: { discountAmount: 300, totalAmount: 4500, commissionPercent: 10, commissionAmount: 350, payAmount: 4500 },
       });
     });
 
