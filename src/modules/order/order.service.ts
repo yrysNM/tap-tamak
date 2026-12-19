@@ -35,7 +35,10 @@ import {
 import type { PrepareFromCartResponseDto } from './dto/prepare-from-cart-response.dto';
 import {
   attachCommissionFields,
+  commissionSnapshot,
   computeOrderCommission,
+  orderCommissionPercent,
+  orderFoodSubtotal,
   DELIVERY_FEE,
   orderTotalFromItems,
   type OrderCommissionBreakdown,
@@ -498,6 +501,8 @@ export class OrderService {
             payAmount,
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
+            commissionPercent: group.pricing.platformFeePercent,
+            commissionAmount: group.pricing.platformFee,
             deliveryAddress: checkout.addressLine.trim(),
             deliveryLatitude: checkout.deliveryLatitude ?? null,
             deliveryLongitude: checkout.deliveryLongitude ?? null,
@@ -568,6 +573,8 @@ export class OrderService {
             payAmount,
             deliveryFee: group.pricing.deliveryFee,
             discountAmount: group.pricing.discountAmount,
+            commissionPercent: group.pricing.platformFeePercent,
+            commissionAmount: group.pricing.platformFee,
             deliveryAddress: checkout.addressLine.trim(),
             deliveryLatitude: checkout.deliveryLatitude ?? null,
             deliveryLongitude: checkout.deliveryLongitude ?? null,
@@ -995,6 +1002,14 @@ export class OrderService {
             )
           : (dto.totalAmount ?? current.totalAmount);
       data.totalAmount = nextTotal;
+      // Keep the commission in step with the food subtotal, at the rate the order was placed with.
+      Object.assign(
+        data,
+        commissionSnapshot(
+          orderFoodSubtotal({ totalAmount: nextTotal, deliveryFee: dto.deliveryFee ?? current.deliveryFee }),
+          orderCommissionPercent(current),
+        ),
+      );
     }
     if (dto.preparationTimeMinutes !== undefined) {
       data.preparationTimeMinutes = dto.preparationTimeMinutes;

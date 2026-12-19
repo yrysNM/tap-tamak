@@ -8,7 +8,7 @@ import {
 import { PrismaService } from '../../core/database/prisma.service';
 import { isCookActiveNow } from '../cook/cook-availability.util';
 import { utcTodayDateOnly } from '../menus/menu-date.util';
-import { computeCommissionFromAggregateOrders, computeOrderCommission, orderFoodSubtotal } from '../../common/order-commission.util';
+import { COMMISSION_PERCENT, commissionFromAggregate, orderCommission } from '../../common/order-commission.util';
 
 const COOK_PENDING_STATUSES: OrderStatus[] = [
   OrderStatus.AWAITING_COOK_ACCEPTANCE,
@@ -65,11 +65,11 @@ export class StatsService {
       }),
       this.prisma.order.aggregate({
         where: { ...paidWhere, createdAt: { gte: start, lt: end } },
-        _sum: { totalAmount: true, deliveryFee: true },
+        _sum: { totalAmount: true, deliveryFee: true, commissionAmount: true },
       }),
       this.prisma.order.aggregate({
         where: paidWhere,
-        _sum: { totalAmount: true, deliveryFee: true },
+        _sum: { totalAmount: true, deliveryFee: true, commissionAmount: true },
       }),
       this.prisma.order.count({
         where: {
@@ -88,10 +88,8 @@ export class StatsService {
 
     const revenueToday = revenueTodayAgg._sum.totalAmount ?? 0;
     const revenueTotal = revenueTotalAgg._sum.totalAmount ?? 0;
-    const deliveryToday = revenueTodayAgg._sum.deliveryFee ?? 0;
-    const deliveryTotal = revenueTotalAgg._sum.deliveryFee ?? 0;
-    const todayCommission = computeCommissionFromAggregateOrders(revenueToday, deliveryToday);
-    const totalCommission = computeCommissionFromAggregateOrders(revenueTotal, deliveryTotal);
+    const todayCommission = commissionFromAggregate(revenueTodayAgg._sum);
+    const totalCommission = commissionFromAggregate(revenueTotalAgg._sum);
 
     return {
       rating: cook.rating,
@@ -102,6 +100,8 @@ export class StatsService {
       pendingOrders,
       revenueToday,
       revenueTotal,
+      /** Rate applied to new orders; past orders keep the rate stored on them. */
+      commissionPercent: COMMISSION_PERCENT,
       commissionToday: todayCommission.commission,
       commissionTotal: totalCommission.commission,
       netPayoutToday: todayCommission.cookPayout,
@@ -144,11 +144,11 @@ export class StatsService {
       }),
       this.prisma.order.aggregate({
         where: paidWhere,
-        _sum: { totalAmount: true, deliveryFee: true },
+        _sum: { totalAmount: true, deliveryFee: true, commissionAmount: true },
       }),
       this.prisma.order.aggregate({
         where: { ...paidWhere, createdAt: { gte: start, lt: end } },
-        _sum: { totalAmount: true, deliveryFee: true },
+        _sum: { totalAmount: true, deliveryFee: true, commissionAmount: true },
       }),
       this.prisma.order.findMany({
         take: 5,
@@ -159,6 +159,8 @@ export class StatsService {
           status: true,
           totalAmount: true,
           deliveryFee: true,
+          commissionPercent: true,
+          commissionAmount: true,
           createdAt: true,
           cook: { select: { businessName: true } },
           user: { select: { firstName: true, lastName: true } },
@@ -168,10 +170,8 @@ export class StatsService {
 
     const revenueTotal = revenueTotalAgg._sum.totalAmount ?? 0;
     const revenueToday = revenueTodayAgg._sum.totalAmount ?? 0;
-    const deliveryTotal = revenueTotalAgg._sum.deliveryFee ?? 0;
-    const deliveryToday = revenueTodayAgg._sum.deliveryFee ?? 0;
-    const totalCommission = computeCommissionFromAggregateOrders(revenueTotal, deliveryTotal);
-    const todayCommission = computeCommissionFromAggregateOrders(revenueToday, deliveryToday);
+    const totalCommission = commissionFromAggregate(revenueTotalAgg._sum);
+    const todayCommission = commissionFromAggregate(revenueTodayAgg._sum);
 
     return {
       totalUsers,
@@ -183,6 +183,8 @@ export class StatsService {
       awaitingPaymentOrders,
       revenueTotal,
       revenueToday,
+      /** Rate applied to new orders; past orders keep the rate stored on them. */
+      commissionPercent: COMMISSION_PERCENT,
       commissionTotal: totalCommission.commission,
       commissionToday: todayCommission.commission,
       netPayoutTotal: totalCommission.cookPayout,
@@ -192,7 +194,7 @@ export class StatsService {
         orderNumber: o.orderNumber,
         status: o.status,
         totalAmount: o.totalAmount,
-        ...computeOrderCommission(orderFoodSubtotal(o)),
+        ...orderCommission(o),
         createdAt: o.createdAt.toISOString(),
         cookName: o.cook.businessName,
         customerName:

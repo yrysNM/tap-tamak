@@ -241,6 +241,12 @@ model Order {
   deliveryLatitude  Float?
   deliveryLongitude Float?
   discountAmount Int            @default(0)
+  /// Platform commission rate (percent of the food subtotal) fixed when the order was placed.
+  /// Changing the rate for new orders never touches this. NULL only on rows from before the column.
+  commissionPercent Int?
+  /// Platform commission in whole KZT: floor(food subtotal × commissionPercent / 100). Recomputed
+  /// with the stored percent when an operator edits the order's money; the cook gets the rest of the food subtotal.
+  commissionAmount  Int?
   entrance       String?
   intercom       String?
   floor          String?

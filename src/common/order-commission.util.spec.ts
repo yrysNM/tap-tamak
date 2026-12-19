@@ -2,7 +2,10 @@ import {
   COMMISSION_PERCENT,
   computeCommissionFromAggregateOrders,
   computeCommissionFromAggregateTotal,
+  commissionFromAggregate,
+  commissionSnapshot,
   computeOrderCommission,
+  orderCommission,
   orderFoodSubtotal,
   orderTotalFromItems,
 } from './order-commission.util';
@@ -57,6 +60,49 @@ describe('order-commission.util', () => {
       platformFee: 372,
       platformFeePercent: 12,
       cookPayout: 2728,
+    });
+  });
+});
+
+describe('stored order commission', () => {
+  it('snapshots the current rate and the floored amount for a new order', () => {
+    expect(commissionSnapshot(3100)).toEqual({ commissionPercent: 12, commissionAmount: 372 });
+    expect(commissionSnapshot(3100, 10)).toEqual({ commissionPercent: 10, commissionAmount: 310 });
+  });
+
+  it('uses the stored percent and amount, not the current rate', () => {
+    expect(orderCommission({ totalAmount: 6000, deliveryFee: 1000, commissionPercent: 10, commissionAmount: 500 })).toEqual({
+      commissionPercent: 10,
+      commission: 500,
+      platformFee: 500,
+      platformFeePercent: 10,
+      cookPayout: 4500,
+    });
+  });
+
+  it('computes a legacy row without stored values at the current rate', () => {
+    expect(orderCommission({ totalAmount: 6000, deliveryFee: 1000 })).toMatchObject({
+      commissionPercent: 12,
+      commission: 600,
+      cookPayout: 4400,
+    });
+  });
+
+  it('never lets the stored commission exceed the food subtotal', () => {
+    expect(orderCommission({ totalAmount: 1200, deliveryFee: 1000, commissionPercent: 12, commissionAmount: 900 })).toMatchObject({
+      commission: 200,
+      cookPayout: 0,
+    });
+  });
+
+  it('sums stored amounts for dashboard totals', () => {
+    expect(commissionFromAggregate({ totalAmount: 26_000, deliveryFee: 2000, commissionAmount: 2700 })).toEqual({
+      commission: 2700,
+      cookPayout: 21_300,
+    });
+    expect(commissionFromAggregate({ totalAmount: null, deliveryFee: null, commissionAmount: null })).toEqual({
+      commission: 0,
+      cookPayout: 0,
     });
   });
 });
