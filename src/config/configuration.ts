@@ -62,6 +62,12 @@ export default () => ({
       return { minLng, minLat, maxLng, maxLat };
     })(),
   },
+  // Force update: apps below these versions must update before they can be used.
+  // Set one only after that version is live in the store. Empty = no limit.
+  mobileMinVersion: {
+    android: process.env.MOBILE_MIN_VERSION_ANDROID || null,
+    ios: process.env.MOBILE_MIN_VERSION_IOS || null,
+  },
   legal: {
     termsVersion: process.env.LEGAL_TERMS_VERSION ?? '2026-06-28',
     privacyVersion: process.env.LEGAL_PRIVACY_VERSION ?? '2026-06-28',

@@ -17,6 +17,7 @@ import type { Express } from 'express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrderService } from './order.service';
 import { JwtAuthGuard } from '../../core/auth/guards/jwt-auth.guard';
+import { MinAppVersionGuard } from '../app-version/min-app-version.guard';
 import { RolesGuard } from '../../core/auth/guards/roles.guard';
 import { Roles } from '../../core/auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
@@ -40,6 +41,7 @@ export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
   @Roles(Role.USER, Role.ADMIN)
+  @UseGuards(MinAppVersionGuard)
   @Post()
   @ApiOperation({
     summary: 'Create order from cart (checkout payload required)',
@@ -63,6 +65,7 @@ export class OrderController {
   }
 
   @Roles(Role.USER, Role.ADMIN)
+  @UseGuards(MinAppVersionGuard)
   @Post('checkout-multipart')
   @ApiOperation({
     summary: 'Create order from cart (multipart: address fields + photo, no courier comment)',
