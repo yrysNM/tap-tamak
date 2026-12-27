@@ -501,3 +501,17 @@ model UserBlock {
   @@unique([blockerId, blockedUserId])
   @@index([blockerId])
 }
+
+/// Server load, one row per minute (CRM "Server" page). Kept for a week.
+model ServerMetric {
+  at              DateTime @id
+  cpuPercent      Float?
+  /// CPU time the hosting provider gave to other machines
+  cpuStealPercent Float?
+  memPercent      Float?
+  swapPercent     Float?
+  requests        Int
+  /// Responses with a 5xx status
+  errors          Int
+  p95Ms           Float?
+}
