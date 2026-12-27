@@ -32,9 +32,24 @@ export type CrmUserItem = {
   isActive: boolean;
   imageUrl: string | null;
   cookId: string | null;
+  /** Kitchen name and how many dishes/menus the person has; null when they are not a cook. */
+  businessName: string | null;
+  dishesCount: number | null;
+  menusCount: number | null;
   createdAt: Date;
   updatedAt: Date;
 };
+
+const crmUserInclude = Prisma.validator<Prisma.UserInclude>()({
+  cook: {
+    select: {
+      id: true,
+      profileImageUrl: true,
+      businessName: true,
+      _count: { select: { dishes: true, menus: true } },
+    },
+  },
+});
 
 @Injectable()
 export class UsersService {
@@ -74,11 +89,7 @@ export class UsersService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: limit,
-        include: {
-          cook: {
-            select: { id: true, profileImageUrl: true },
-          },
-        },
+        include: crmUserInclude,
       }),
       this.prisma.user.count({ where }),
     ]);
@@ -97,11 +108,7 @@ export class UsersService {
   async findOneForCrm(id: string): Promise<CrmUserItem> {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      include: {
-        cook: {
-          select: { id: true, profileImageUrl: true },
-        },
-      },
+      include: crmUserInclude,
     });
     if (!user) {
       throw new NotFoundException('User not found');
@@ -140,11 +147,7 @@ export class UsersService {
     const updated = await this.prisma.user.update({
       where: { id },
       data,
-      include: {
-        cook: {
-          select: { id: true, profileImageUrl: true },
-        },
-      },
+      include: crmUserInclude,
     });
 
     return this.toCrmUserItem(updated);
@@ -402,9 +405,7 @@ export class UsersService {
   }
 
   private toCrmUserItem(
-    user: User & {
-      cook: { id: string; profileImageUrl: string | null } | null;
-    },
+    user: Prisma.UserGetPayload<{ include: typeof crmUserInclude }>,
   ): CrmUserItem {
     const storedPath =
       user.role === Role.COOK && user.cook?.profileImageUrl
@@ -421,6 +422,9 @@ export class UsersService {
       isActive: user.isActive,
       imageUrl: storedPath ? this.storage.getPublicUrl(storedPath) : null,
       cookId: user.cook?.id ?? null,
+      businessName: user.cook?.businessName ?? null,
+      dishesCount: user.cook?._count.dishes ?? null,
+      menusCount: user.cook?._count.menus ?? null,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
     };

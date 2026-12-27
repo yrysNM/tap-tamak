@@ -7,6 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service';
 import { paginationSkip } from '../../common/dto/pagination.dto';
+import { crmCookSelect } from '../../common/crm-cook-select';
 import { CreateMenuDto } from './dto/create-menu.dto';
 import { parseMenuDateUtc, utcTodayDateOnly } from './menu-date.util';
 import { UpdateMenuDto } from './dto/update-menu.dto';
@@ -261,7 +262,10 @@ export class MenusService {
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
         skip,
         take: params.limit,
-        include: this.menuInclude(),
+        include: {
+          dishes: { orderBy: { name: 'asc' } },
+          cook: { select: crmCookSelect },
+        },
       }),
       this.prisma.menu.count({ where }),
     ]);

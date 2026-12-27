@@ -1,10 +1,10 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 export class AdminCancelOrderDto {
-  @ApiPropertyOptional({ description: 'Stored as rejectionReason for customer visibility' })
-  @IsOptional()
+  @ApiProperty({ description: 'Why the order is cancelled. Stored as rejectionReason, visible to the customer and the cook' })
   @IsString()
+  @IsNotEmpty()
   @MaxLength(2000)
-  rejectionReason?: string;
+  rejectionReason!: string;
 }

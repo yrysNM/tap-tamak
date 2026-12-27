@@ -30,7 +30,6 @@ import {
   isAdminOrderRollback,
   restoreTimestamps,
   rollbackTimestamps,
-  FINAL_ORDER_STATUSES,
 } from './admin-status-transitions';
 import type { PrepareFromCartResponseDto } from './dto/prepare-from-cart-response.dto';
 import {
@@ -1107,20 +1106,21 @@ export class OrderService {
     return this.getOrderByIdForAdmin(orderId);
   }
 
-  async cancelOrderByAdmin(orderId: string, rejectionReason?: string): Promise<OrderWithAdminInclude> {
+  /** Admin cancel works from any status, even after delivery, but always needs a reason. */
+  async cancelOrderByAdmin(orderId: string, rejectionReason: string): Promise<OrderWithAdminInclude> {
+    const reason = rejectionReason?.trim();
+    if (!reason) {
+      throw new BadRequestException('Укажите причину отмены.');
+    }
     const order = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
-    if (FINAL_ORDER_STATUSES.includes(order.status)) {
-      throw new BadRequestException(
-        order.status === OrderStatus.CANCELLED
-          ? 'Заказ уже отменён.'
-          : 'Клиент уже подтвердил получение: заказ нельзя отменить.',
-      );
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Заказ уже отменён.');
     }
     return this.prisma.order.update({
       where: { id: orderId },
       data: {
         status: OrderStatus.CANCELLED,
-        rejectionReason: rejectionReason?.trim() || null,
+        rejectionReason: reason,
       },
       include: adminOrderInclude,
     });

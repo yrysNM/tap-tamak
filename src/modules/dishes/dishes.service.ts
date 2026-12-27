@@ -9,6 +9,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { CreateDishFormDto } from './dto/create-dish-form.dto';
 import { paginationSkip } from '../../common/dto/pagination.dto';
+import { crmCookSelect } from '../../common/crm-cook-select';
 import { UpdateDishFormDto } from './dto/update-dish-form.dto';
 import { isCookActiveNow } from '../cook/cook-availability.util';
 import { assertCleanText } from '../../common/content-filter.util';
@@ -291,7 +292,7 @@ export class DishesService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: params.limit,
-        include: { cook: { select: { id: true, businessName: true } } },
+        include: { cook: { select: crmCookSelect } },
       }),
       this.prisma.dish.count({ where }),
     ]);
