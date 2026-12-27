@@ -104,7 +104,11 @@ export class CrmOrdersController {
   }
 
   @Post(':id/cancel')
-  @ApiOperation({ summary: 'Cancel order (admin)' })
+  @ApiOperation({
+    summary: 'Cancel order (admin)',
+    description:
+      'Works from any status, including DELIVERED and CONFIRMED. `rejectionReason` is required. Payment is not changed: set it to REFUNDED separately once the money is returned.',
+  })
   async cancel(@Param('id') id: string, @Body() body: AdminCancelOrderDto) {
     return this.orderService.cancelOrderByAdmin(id, body.rejectionReason);
   }

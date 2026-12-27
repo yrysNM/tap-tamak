@@ -8,8 +8,8 @@ import { OrderStatus, PaymentStatus } from '@prisma/client';
  *
  * Order: AWAITING_PAYMENT → (payment confirmed) → AWAITING_COOK_ACCEPTANCE →
  * COOKING → READY → ON_THE_WAY → DELIVERED → CONFIRMED. Cancelling goes through
- * POST /crm/orders/:id/cancel (it needs a reason), not through this map; a
- * cancelled (still paid) order can be restored to any step of the flow.
+ * POST /crm/orders/:id/cancel (from any status, it needs a reason), not through
+ * this map; a cancelled (still paid) order can be restored to any step of the flow.
  */
 export const ADMIN_ORDER_FLOW: readonly OrderStatus[] = [
   OrderStatus.AWAITING_COOK_ACCEPTANCE,
@@ -94,12 +94,6 @@ export function restoreTimestamps(
   if (data.readyAt === undefined && !current.readyAt) data.readyAt = now;
   return data;
 }
-
-/** Order statuses that can no longer change (no cancel, no status change). */
-export const FINAL_ORDER_STATUSES: readonly OrderStatus[] = [
-  OrderStatus.CONFIRMED,
-  OrderStatus.CANCELLED,
-];
 
 /**
  * Payment: PENDING → PROCESSING → COMPLETED, with FAILED as a retryable dead end
