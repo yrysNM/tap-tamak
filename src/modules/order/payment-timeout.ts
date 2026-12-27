@@ -1,4 +1,4 @@
-const DEFAULT_PAYMENT_TIMEOUT_MINUTES = 5;
+const DEFAULT_PAYMENT_TIMEOUT_MINUTES = 15;
 
 /** Minutes a customer has to pay (or attach a receipt) after checkout. Env: PAYMENT_TIMEOUT_MINUTES. */
 export function paymentTimeoutMinutes(): number {
