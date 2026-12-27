@@ -46,15 +46,15 @@ describe('order-commission.util', () => {
   });
 
   it('excludes delivery fees from aggregate commission', () => {
-    expect(computeCommissionFromAggregateOrders(26_000, DELIVERY_FEE)).toEqual({
+    expect(computeCommissionFromAggregateOrders(26_500, DELIVERY_FEE)).toEqual({
       commission: 3000,
       cookPayout: 22_000,
     });
   });
 
   it('computes commission from food subtotal when attaching to orders', () => {
-    expect(orderFoodSubtotal({ totalAmount: 4100, deliveryFee: DELIVERY_FEE })).toBe(3100);
-    expect(computeOrderCommission(orderFoodSubtotal({ totalAmount: 4100, deliveryFee: DELIVERY_FEE }))).toEqual({
+    expect(orderFoodSubtotal({ totalAmount: 4600, deliveryFee: DELIVERY_FEE })).toBe(3100);
+    expect(computeOrderCommission(orderFoodSubtotal({ totalAmount: 4600, deliveryFee: DELIVERY_FEE }))).toEqual({
       commissionPercent: 12,
       commission: 372,
       platformFee: 372,

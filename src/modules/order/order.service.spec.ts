@@ -98,8 +98,8 @@ describe('OrderService', () => {
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(result.itemsTotal).toBe(3000);
-    expect(result.totalAmount).toBe(4000);
-    expect(result.deliveryFee).toBe(1000);
+    expect(result.totalAmount).toBe(4500);
+    expect(result.deliveryFee).toBe(1500);
     expect(result.platformFeePercent).toBe(12);
     expect(result.platformFee).toBe(360);
     expect(result.discountAmount).toBe(0);
@@ -144,9 +144,9 @@ describe('OrderService', () => {
     const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
     const result = await service.prepareFromCart('user-1', checkoutDto({ discountAmount: 800 }));
     expect(result.itemsTotal).toBe(3000);
-    expect(result.deliveryFee).toBe(1000);
+    expect(result.deliveryFee).toBe(1500);
     expect(result.discountAmount).toBe(0);
-    expect(result.totalAmount).toBe(4000);
+    expect(result.totalAmount).toBe(4500);
   });
 
   it('prepareFromCart rejects empty cart', async () => {
@@ -519,18 +519,18 @@ describe('OrderService', () => {
     const result = await service.createFromCart('user-1', checkoutDto({ discountAmount: 300 }));
     expect(result.orderId).toBe('ord-json');
     expect(createData.basketId).toBe('cart-1');
-    expect(createData.totalAmount).toBe(3400);
+    expect(createData.totalAmount).toBe(3900);
     expect(createData.status).toBe(OrderStatus.AWAITING_PAYMENT);
-    expect((createData as { payAmount?: number }).payAmount).toBe(3400);
+    expect((createData as { payAmount?: number }).payAmount).toBe(3900);
 
-    // Another open order already asks for 3400 (and a legacy one for 3399): the new one gets 3398.
+    // Another open order already asks for 3900 (and a legacy one for 3899): the new one gets 3898.
     mockTx.order.findMany.mockResolvedValueOnce([
-      { payAmount: 3400, totalAmount: 3400 },
-      { payAmount: null, totalAmount: 3399 },
+      { payAmount: 3900, totalAmount: 3900 },
+      { payAmount: null, totalAmount: 3899 },
     ]);
     await service.createFromCart('user-1', checkoutDto({ discountAmount: 300 }));
-    expect((createData as { payAmount?: number }).payAmount).toBe(3398);
-    expect(createData.totalAmount).toBe(3400);
+    expect((createData as { payAmount?: number }).payAmount).toBe(3898);
+    expect(createData.totalAmount).toBe(3900);
     expect(mockTx.order.findMany.mock.calls[1][0].where).toMatchObject({
       status: OrderStatus.AWAITING_PAYMENT,
       paymentStatus: { not: PaymentStatus.COMPLETED },
@@ -600,7 +600,7 @@ describe('OrderService', () => {
     expect(result.orderId).toBe('ord-new');
     expect(createData.status).toBe(OrderStatus.AWAITING_PAYMENT);
     expect(createData.basketId).toBe('cart-1');
-    expect(createData.totalAmount).toBe(1100);
+    expect(createData.totalAmount).toBe(1600);
     expect(createData.checkoutPhotoPath).toBe('orders/user-1/checkout-test.jpg');
     expect(createData.courierComment).toBeNull();
     expect(storage.saveOrderCheckoutPhoto).toHaveBeenCalled();
@@ -704,6 +704,23 @@ describe('OrderService', () => {
     await expect(service.updateStatus('o1', 'cook-1', OrderStatus.CONFIRMED)).rejects.toThrow(
       BadRequestException,
     );
+  });
+
+  it('updateStatus lets the cook mark a COOKING order READY and stamps readyAt', async () => {
+    const update = jest.fn().mockResolvedValue({ id: 'o1', cookId: 'cook-1', status: OrderStatus.READY });
+    const prisma = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'o1', cookId: 'cook-1', status: OrderStatus.COOKING }),
+        update,
+      },
+    };
+    const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+    const out = await service.updateStatus('o1', 'cook-1', OrderStatus.READY);
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: { status: OrderStatus.READY, readyAt: expect.any(Date) },
+    });
+    expect(out.status).toBe(OrderStatus.READY);
   });
 
   it('acceptDeliveredOrder moves DELIVERED to CONFIRMED', async () => {
@@ -864,8 +881,8 @@ describe('OrderService', () => {
             status: OrderStatus.AWAITING_PAYMENT,
             paymentStatus: { not: PaymentStatus.COMPLETED },
             paymentReceiptPath: null,
-            createdAt: { lt: new Date('2026-12-12T09:55:00.000Z') },
-            updatedAt: { lt: new Date('2026-12-12T09:55:00.000Z') },
+            createdAt: { lt: new Date('2026-12-12T09:45:00.000Z') },
+            updatedAt: { lt: new Date('2026-12-12T09:45:00.000Z') },
           },
         }),
       );
@@ -890,13 +907,13 @@ describe('OrderService', () => {
     });
 
     it('honours PAYMENT_TIMEOUT_MINUTES', async () => {
-      process.env.PAYMENT_TIMEOUT_MINUTES = '15';
+      process.env.PAYMENT_TIMEOUT_MINUTES = '20';
       try {
         const prisma = sweepPrisma([]);
         const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
         await service.cancelExpiredUnpaidOrders(now);
         expect(prisma.order.findMany.mock.calls[0][0].where.createdAt).toEqual({
-          lt: new Date('2026-12-12T09:45:00.000Z'),
+          lt: new Date('2026-12-12T09:40:00.000Z'),
         });
       } finally {
         delete process.env.PAYMENT_TIMEOUT_MINUTES;
@@ -923,7 +940,7 @@ describe('OrderService', () => {
       const service = new OrderService({ order: { findUnique } } as any, storageMock() as any, paymentReviewMock() as any);
 
       const open = await service.getOrderById('o1', 'u1', Role.USER);
-      expect((open as any).paymentDeadlineAt).toEqual(new Date('2026-12-12T10:05:00.000Z'));
+      expect((open as any).paymentDeadlineAt).toEqual(new Date('2026-12-12T10:15:00.000Z'));
       const withReceipt = await service.getOrderById('o1', 'u1', Role.USER);
       expect((withReceipt as any).paymentDeadlineAt).toBeNull();
     });
