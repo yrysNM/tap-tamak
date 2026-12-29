@@ -2,7 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { CookLead, CookLeadStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service';
 import { CreateCookLeadDto } from './dto/create-cook-lead.dto';
+import { CreateSiteLeadDto } from './dto/create-site-lead.dto';
 import { ListCookLeadsQueryDto } from './dto/list-cook-leads-query.dto';
+import { LeadSource } from './lead-source';
 
 @Injectable()
 export class CookLeadService {
@@ -18,8 +20,19 @@ export class CookLeadService {
         email,
         fullName: dto.fullName.trim(),
         message: dto.message.trim(),
-        source: 'tilda',
+        source: 'tilda' satisfies LeadSource,
         rawPayload: rawBody as Prisma.InputJsonValue | undefined,
+      },
+    });
+  }
+
+  async createFromSite(dto: CreateSiteLeadDto): Promise<CookLead> {
+    return this.prisma.cookLead.create({
+      data: {
+        email: dto.email.toLowerCase(),
+        fullName: dto.name,
+        message: dto.message,
+        source: 'site' satisfies LeadSource,
       },
     });
   }
@@ -35,6 +48,9 @@ export class CookLeadService {
     const where: Prisma.CookLeadWhereInput = {};
     if (query.status) {
       where.status = query.status;
+    }
+    if (query.source) {
+      where.source = query.source;
     }
     if (query.email?.trim()) {
       where.email = {

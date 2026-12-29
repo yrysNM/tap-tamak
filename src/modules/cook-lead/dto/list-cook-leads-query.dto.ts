@@ -3,6 +3,7 @@ import { CookLeadStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -10,6 +11,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { LEAD_SOURCES, LeadSource } from '../lead-source';
 
 export class ListCookLeadsQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -31,6 +33,14 @@ export class ListCookLeadsQueryDto {
   @IsOptional()
   @IsEnum(CookLeadStatus)
   status?: CookLeadStatus;
+
+  @ApiPropertyOptional({
+    enum: LEAD_SOURCES,
+    description: 'tilda: cook form, site: landing contact form. Omit for all.',
+  })
+  @IsOptional()
+  @IsIn(LEAD_SOURCES)
+  source?: LeadSource;
 
   @ApiPropertyOptional({ description: 'Case-insensitive contains match on email' })
   @IsOptional()
