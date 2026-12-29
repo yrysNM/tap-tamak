@@ -352,6 +352,8 @@ export class CookService {
         latitude: cook.latitude,
         longitude: cook.longitude,
         isAvailable: isCookActiveNow(cook, now),
+        // The viewer's own kitchen: it can be looked at but not ordered from.
+        isOwn: viewerUserId != null && cook.userId === viewerUserId,
         kitchenPhotoUrls: cook.verification?.kitchenPhotoUrls.map((path) =>
           this.storage.getPublicUrl(path),
         ) ?? [],

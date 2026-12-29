@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { OrderStatus } from '@prisma/client';
 
 export class ListOrdersQueryDto {
@@ -23,4 +23,12 @@ export class ListOrdersQueryDto {
   @IsOptional()
   @IsEnum(OrderStatus)
   status?: OrderStatus;
+
+  @ApiPropertyOptional({
+    enum: ['customer'],
+    description: 'Cooks only: list the orders the cook placed as a customer instead of the kitchen orders.',
+  })
+  @IsOptional()
+  @IsIn(['customer'])
+  as?: 'customer';
 }

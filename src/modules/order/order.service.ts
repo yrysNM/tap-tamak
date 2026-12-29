@@ -384,6 +384,7 @@ export class OrderService {
         where: { id: cookId },
         select: {
           id: true,
+          userId: true,
           businessName: true,
           rating: true,
           verificationStatus: true,
@@ -397,6 +398,9 @@ export class OrderService {
       });
       if (!cook) {
         throw new NotFoundException('Cook not found');
+      }
+      if (cook.userId === userId) {
+        throw new BadRequestException('You cannot order from your own kitchen');
       }
       if (!isCookActiveNow(cook)) {
         throw new BadRequestException(
@@ -906,6 +910,15 @@ export class OrderService {
     };
   }
 
+  /** True when the cook placed this order as a customer, in someone else's kitchen. */
+  private isCookOwnPurchase(
+    order: { userId: string; cookId: string },
+    userId: string,
+    cookId?: string,
+  ): boolean {
+    return order.userId === userId && order.cookId !== cookId;
+  }
+
   async getOrderById(orderId: string, userId: string, role: Role, cookId?: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -920,7 +933,8 @@ export class OrderService {
       throw new ForbiddenException();
     }
 
-    if (role === Role.COOK) {
+    // A cook may also order from other cooks; those orders follow customer rules.
+    if (role === Role.COOK && !this.isCookOwnPurchase(order, userId, cookId)) {
       if (!cookId || order.cookId !== cookId) {
         throw new ForbiddenException();
       }
@@ -1244,9 +1258,11 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    // Admins may also order as customers; they cancel their own orders by customer rules.
+    // Admins and cooks may also order as customers; they cancel their own orders by customer rules.
     const asCustomer =
-      role === Role.USER || (role === Role.ADMIN && order.userId === userId);
+      role === Role.USER ||
+      (role === Role.ADMIN && order.userId === userId) ||
+      (role === Role.COOK && this.isCookOwnPurchase(order, userId, cookId));
 
     if (asCustomer) {
       if (order.userId !== userId) {
@@ -1267,7 +1283,7 @@ export class OrderService {
       }
     }
 
-    if (role === Role.COOK) {
+    if (role === Role.COOK && !asCustomer) {
       if (!cookId || order.cookId !== cookId) {
         throw new ForbiddenException();
       }
@@ -1297,8 +1313,8 @@ export class OrderService {
       },
     });
 
-    if (role === Role.COOK) return toCookOrderView(updated);
-    return asCustomer ? toCustomerOrderView(updated) : updated;
+    if (asCustomer) return toCustomerOrderView(updated);
+    return role === Role.COOK ? toCookOrderView(updated) : updated;
   }
 
   /**
