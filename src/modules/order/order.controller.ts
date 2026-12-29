@@ -40,7 +40,7 @@ import type { CreateOrderResult } from './order.service';
 export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @UseGuards(MinAppVersionGuard)
   @Post()
   @ApiOperation({
@@ -54,7 +54,7 @@ export class OrderController {
     return this.orderService.createFromCart(user.id, dto);
   }
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @Post('prepare')
   @ApiOperation({ summary: 'Validate cart and return checkout totals without creating an order' })
   async prepareFromCart(
@@ -64,7 +64,7 @@ export class OrderController {
     return this.orderService.prepareFromCart(user.id, dto);
   }
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @UseGuards(MinAppVersionGuard)
   @Post('checkout-multipart')
   @ApiOperation({
@@ -109,14 +109,15 @@ export class OrderController {
   @Get()
   @ApiOperation({
     summary: 'List orders for the current customer or cook',
-    description: 'Admins get their own customer orders here; all orders are under GET /crm/orders.',
+    description:
+      'Admins get their own customer orders here; all orders are under GET /crm/orders. Cooks get their kitchen orders, or with `as=customer` the orders they placed themselves.',
   })
   async list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListOrdersQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const status = query.status;
 
-    if (user.role === Role.COOK) {
+    if (user.role === Role.COOK && query.as !== 'customer') {
       if (!user.cook?.id) {
         throw new ForbiddenException('Cook profile is missing');
       }
@@ -183,7 +184,7 @@ export class OrderController {
     return this.orderService.rejectCookOrder(id, user.cook.id, body.reason);
   }
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @Post(':id/delivery/accept')
   @ApiOperation({
     summary: 'Confirm delivered order (customer)',
@@ -193,7 +194,7 @@ export class OrderController {
     return this.orderService.acceptDeliveredOrder(id, user.id);
   }
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @Post(':id/delivery/reject')
   @ApiOperation({
     summary: 'Reject delivered order (customer)',
@@ -225,7 +226,7 @@ export class OrderController {
     return this.orderService.updateStatus(id, user.cook.id, body.status);
   }
 
-  @Roles(Role.USER, Role.ADMIN)
+  @Roles(Role.USER, Role.COOK, Role.ADMIN)
   @Post(':id/payment-receipt')
   @ApiOperation({
     summary: 'Attach a payment receipt to an order awaiting payment',

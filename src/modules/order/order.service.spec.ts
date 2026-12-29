@@ -1229,6 +1229,104 @@ describe('OrderService', () => {
     });
   });
 
+  describe('cook ordering as a customer', () => {
+    const purchase = {
+      id: 'o3',
+      userId: 'cook-user',
+      cookId: 'cook-2',
+      status: OrderStatus.AWAITING_PAYMENT,
+      paymentStatus: PaymentStatus.PENDING,
+      paymentReceiptPath: null as string | null,
+      totalAmount: 2500,
+      deliveryFee: 1000,
+      createdAt: new Date(),
+      items: [],
+    };
+    const serviceFor = (order: object) => {
+      const prisma = {
+        order: {
+          findUnique: jest.fn().mockResolvedValue(order),
+          update: jest.fn().mockResolvedValue({ ...order, status: OrderStatus.CANCELLED }),
+        },
+      };
+      return {
+        prisma,
+        service: new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any),
+      };
+    };
+
+    it('sees and cancels an unpaid order placed in another kitchen', async () => {
+      const { prisma, service } = serviceFor(purchase);
+      const view = await service.getOrderById('o3', 'cook-user', Role.COOK, 'cook-1');
+      expect(view).toMatchObject({ id: 'o3', paymentDeadlineAt: expect.anything() });
+      await service.cancel('o3', 'cook-user', Role.COOK, 'cook-1');
+      expect(prisma.order.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('follows customer cancel rules: not once cooking or with a receipt', async () => {
+      for (const over of [
+        { status: OrderStatus.COOKING },
+        { paymentReceiptPath: 'orders/r.pdf' },
+      ]) {
+        const { prisma, service } = serviceFor({ ...purchase, ...over });
+        await expect(service.cancel('o3', 'cook-user', Role.COOK, 'cook-1')).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(prisma.order.update).not.toHaveBeenCalled();
+      }
+    });
+
+    it("cannot see or cancel someone else's order in another kitchen", async () => {
+      const { prisma, service } = serviceFor({ ...purchase, userId: 'stranger' });
+      await expect(service.getOrderById('o3', 'cook-user', Role.COOK, 'cook-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.cancel('o3', 'cook-user', Role.COOK, 'cook-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
+
+    it('cannot order from their own kitchen', async () => {
+      const now = Date.now();
+      const prisma = {
+        cart: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'cart-1',
+            items: [
+              {
+                dishId: 'dish-1',
+                quantity: 1,
+                dish: { id: 'dish-1', cookId: 'cook-1', isAvailable: true, price: 1000, name: 'Plov' },
+              },
+            ],
+          }),
+        },
+        cook: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'cook-1',
+            userId: 'cook-user',
+            businessName: 'Aliya',
+            verificationStatus: VerificationStatus.APPROVED,
+            workStartAt: new Date(now - 3600000),
+            workEndAt: new Date(now + 3600000),
+            user: { firstName: 'A', lastName: 'B' },
+          }),
+        },
+        $transaction: jest.fn(),
+      };
+      const service = new OrderService(prisma as any, storageMock() as any, paymentReviewMock() as any);
+      await expect(service.createFromCart('cook-user', checkoutDto())).rejects.toThrow(
+        /own kitchen/,
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      // Everyone else still can.
+      await expect(service.prepareFromCart('user-1', checkoutDto())).resolves.toMatchObject({
+        itemsTotal: 1000,
+      });
+    });
+  });
+
   describe('admin order edit keeps money in sync', () => {
     const base = {
       id: 'o9',

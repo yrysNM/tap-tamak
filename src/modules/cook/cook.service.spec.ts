@@ -54,6 +54,28 @@ describe('CookService', () => {
     expect(result.dishes).toHaveLength(1);
   });
 
+  it("marks the viewer's own kitchen, so the app does not offer to order from it", async () => {
+    const prisma = {
+      cook: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'cook-1',
+          userId: 'cook-user',
+          businessName: 'Aspan Kitchen',
+          verificationStatus: VerificationStatus.APPROVED,
+        }),
+      },
+      menu: { findUnique: jest.fn().mockResolvedValue(null) },
+      userBlock: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+    const service = new CookService(prisma as any, { getPublicUrl: jest.fn() } as any);
+    const isOwn = async (viewer?: string) =>
+      (await service.getMenuInformationForClient('cook-1', '2026-04-30', viewer)).cook.isOwn;
+
+    expect(await isOwn('cook-user')).toBe(true);
+    expect(await isOwn('user-1')).toBe(false);
+    expect(await isOwn()).toBe(false);
+  });
+
   it('returns null menu and empty dishes when date has no menu', async () => {
     const prisma = {
       cook: {
