@@ -66,8 +66,8 @@ export default () => ({
   // Raise one only after that version is live in the store. Set the variable to
   // an empty value to switch the limit off.
   mobileMinVersion: {
-    android: (process.env.MOBILE_MIN_VERSION_ANDROID ?? '1.1.7') || null,
-    ios: (process.env.MOBILE_MIN_VERSION_IOS ?? '1.1.7') || null,
+    android: (process.env.MOBILE_MIN_VERSION_ANDROID ?? '1.1.9') || null,
+    ios: (process.env.MOBILE_MIN_VERSION_IOS ?? '1.1.9') || null,
   },
   legal: {
     termsVersion: process.env.LEGAL_TERMS_VERSION ?? '2026-06-28',
