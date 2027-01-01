@@ -36,7 +36,8 @@ export class ListCookLeadsQueryDto {
 
   @ApiPropertyOptional({
     enum: LEAD_SOURCES,
-    description: 'tilda: cook form, site: landing contact form. Omit for all.',
+    description: 'tilda: cook questionnaires, from the old Tilda page and from our site. ' +
+      'site-cook: only those from our site. site: landing contact form. Omit for all.',
   })
   @IsOptional()
   @IsIn(LEAD_SOURCES)
