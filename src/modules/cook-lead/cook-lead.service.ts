@@ -1,10 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { CookLead, CookLeadStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service';
+import { describeCookApplication } from './cook-application';
+import { CreateCookApplicationDto } from './dto/create-cook-application.dto';
 import { CreateCookLeadDto } from './dto/create-cook-lead.dto';
 import { CreateSiteLeadDto } from './dto/create-site-lead.dto';
 import { ListCookLeadsQueryDto } from './dto/list-cook-leads-query.dto';
-import { LeadSource } from './lead-source';
+import { LeadSource, sourcesForFilter } from './lead-source';
 
 @Injectable()
 export class CookLeadService {
@@ -37,6 +39,21 @@ export class CookLeadService {
     });
   }
 
+  async createCookApplication(dto: CreateCookApplicationDto): Promise<CookLead> {
+    const { name, phone, email, city, experience, foods, lang } = dto;
+    return this.prisma.cookLead.create({
+      data: {
+        // The phone is the required contact here; the column does not allow null.
+        email: email?.toLowerCase() ?? '',
+        fullName: name,
+        message: describeCookApplication({ city, experience, foods, lang }),
+        source: 'site-cook' satisfies LeadSource,
+        // The CRM takes the phone from here.
+        rawPayload: { phone, city, experience, foods, lang },
+      },
+    });
+  }
+
   async findManyForCms(query: ListCookLeadsQueryDto): Promise<{
     items: CookLead[];
     meta: { page: number; limit: number; total: number; totalPages: number };
@@ -50,7 +67,7 @@ export class CookLeadService {
       where.status = query.status;
     }
     if (query.source) {
-      where.source = query.source;
+      where.source = { in: sourcesForFilter(query.source) };
     }
     if (query.email?.trim()) {
       where.email = {
