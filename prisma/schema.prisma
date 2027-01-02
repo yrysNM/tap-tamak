@@ -515,3 +515,26 @@ model ServerMetric {
   errors          Int
   p95Ms           Float?
 }
+
+enum SiteEventType {
+  VIEW
+  CLICK
+}
+
+/// Page views and button clicks of the landing site, for the CRM "Site analytics" page.
+model SiteEvent {
+  id        BigInt        @id @default(autoincrement())
+  at        DateTime      @default(now())
+  /// Random id kept in the visitor's browser; says nothing about the person
+  visitorId String        @db.Uuid
+  type      SiteEventType
+  page      String
+  lang      String
+  /// Where the visitor came from; only on the first view after the site was opened
+  source    String?
+  button    String?
+  /// Part of the page with the button
+  place     String?
+
+  @@index([at])
+}

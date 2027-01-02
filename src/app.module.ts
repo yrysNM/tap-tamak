@@ -17,6 +17,7 @@ import { ModerationModule } from './modules/moderation/moderation.module';
 import { GeoModule } from './modules/geo/geo.module';
 import { AppVersionModule } from './modules/app-version/app-version.module';
 import { ServerMetricsModule } from './modules/server-metrics/server-metrics.module';
+import { SiteAnalyticsModule } from './modules/site-analytics/site-analytics.module';
 import { StorageModule } from './core/storage/storage.module';
 import { JwtAuthGuard } from './core/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './core/auth/guards/roles.guard';
@@ -47,6 +48,7 @@ import { AppService } from './app.service';
     GeoModule,
     AppVersionModule,
     ServerMetricsModule,
+    SiteAnalyticsModule,
   ],
   controllers: [AppController],
   providers: [
